@@ -1,0 +1,54 @@
+# Single source of truth for L2 data permissions.
+#
+# Consumed by:
+#   db/render_grants.py      -> db/grants.sql           (MySQL table/column GRANTs, hard guarantee)
+#   db/render_policy.py      -> policy/data-policy.json (MCP Server application-layer policy)
+#
+# Rules:
+#   tables: "*"                -> every table, every column
+#   tables: {<table>: "*"}     -> that table, every column
+#   tables: {<table>: [cols]}  -> that table, only those columns
+#   A table not listed is invisible to the role.
+#
+# role_priority decides which role wins when a user is in several groups.
+
+database: ecommerce_demo
+
+role_priority: [admin, sales_analyst, support]
+
+roles:
+  admin:
+    description: 全部数据，包括客户 PII、成本、薪资
+    group: mcp-admin
+    db_user: mcp_admin
+    secret_name_suffix: db/admin
+    tables: "*"
+
+  sales_analyst:
+    description: 销售与运营分析。看不到客户联系方式、商品成本、员工、供应商
+    group: mcp-sales-analyst
+    db_user: mcp_sales_analyst
+    secret_name_suffix: db/sales-analyst
+    tables:
+      categories: "*"
+      orders: "*"
+      order_items: "*"
+      shipments: "*"
+      reviews: "*"
+      products: [product_id, sku, name, category_id, brand, price, stock_qty, status, created_at]
+      payments: [payment_id, order_id, method, amount, status, paid_at]
+      customers: [customer_id, gender, province, city, vip_level, created_at]
+
+  support:
+    description: 客服。能查客户联系方式和订单物流，看不到金额明细、成本、支付、员工
+    group: mcp-support
+    db_user: mcp_support
+    secret_name_suffix: db/support
+    tables:
+      customers: [customer_id, full_name, email, phone, vip_level]
+      addresses: "*"
+      orders: [order_id, order_no, customer_id, address_id, status, channel, order_date, pay_amount]
+      order_items: "*"
+      shipments: "*"
+      products: [product_id, sku, name, price, status]
+      reviews: "*"

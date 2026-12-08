@@ -1,0 +1,18 @@
+# env / secrets
+.env
+outputs/
+# generated data
+db/seed/*.csv
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# cdk
+infra/cdk.out/
+infra/.venv/
+cdk.context.json
+# node
+node_modules/
+mcp_server/data-policy.json
+outputs/*.log

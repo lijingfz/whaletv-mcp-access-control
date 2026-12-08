@@ -1,0 +1,398 @@
+{
+  "version": 1,
+  "database": "ecommerce_demo",
+  "role_priority": [
+    "admin",
+    "sales_analyst",
+    "support"
+  ],
+  "roles": {
+    "admin": {
+      "description": "全部数据，包括客户 PII、成本、薪资",
+      "group": "mcp-admin",
+      "db_user": "mcp_admin",
+      "secret_name_suffix": "db/admin",
+      "tables": {
+        "categories": [
+          "category_id",
+          "name",
+          "parent_id",
+          "level"
+        ],
+        "suppliers": [
+          "supplier_id",
+          "name",
+          "contact_name",
+          "contact_phone",
+          "province",
+          "city",
+          "rating"
+        ],
+        "products": [
+          "product_id",
+          "sku",
+          "name",
+          "category_id",
+          "brand",
+          "price",
+          "cost_price",
+          "stock_qty",
+          "status",
+          "created_at"
+        ],
+        "product_suppliers": [
+          "product_id",
+          "supplier_id",
+          "purchase_price",
+          "lead_days"
+        ],
+        "customers": [
+          "customer_id",
+          "full_name",
+          "email",
+          "phone",
+          "gender",
+          "birth_date",
+          "province",
+          "city",
+          "vip_level",
+          "created_at"
+        ],
+        "addresses": [
+          "address_id",
+          "customer_id",
+          "recipient",
+          "phone",
+          "province",
+          "city",
+          "district",
+          "street",
+          "is_default"
+        ],
+        "employees": [
+          "employee_id",
+          "name",
+          "email",
+          "department",
+          "title",
+          "hire_date",
+          "salary",
+          "manager_id"
+        ],
+        "orders": [
+          "order_id",
+          "order_no",
+          "customer_id",
+          "address_id",
+          "status",
+          "channel",
+          "order_date",
+          "total_amount",
+          "discount_amount",
+          "shipping_fee",
+          "pay_amount"
+        ],
+        "order_items": [
+          "item_id",
+          "order_id",
+          "product_id",
+          "quantity",
+          "unit_price",
+          "subtotal"
+        ],
+        "payments": [
+          "payment_id",
+          "order_id",
+          "method",
+          "amount",
+          "status",
+          "paid_at",
+          "transaction_ref"
+        ],
+        "shipments": [
+          "shipment_id",
+          "order_id",
+          "carrier",
+          "tracking_no",
+          "shipped_at",
+          "delivered_at",
+          "status"
+        ],
+        "reviews": [
+          "review_id",
+          "order_item_id",
+          "customer_id",
+          "product_id",
+          "rating",
+          "content",
+          "created_at"
+        ]
+      }
+    },
+    "sales_analyst": {
+      "description": "销售与运营分析。看不到客户联系方式、商品成本、员工、供应商",
+      "group": "mcp-sales-analyst",
+      "db_user": "mcp_sales_analyst",
+      "secret_name_suffix": "db/sales-analyst",
+      "tables": {
+        "categories": [
+          "category_id",
+          "name",
+          "parent_id",
+          "level"
+        ],
+        "orders": [
+          "order_id",
+          "order_no",
+          "customer_id",
+          "address_id",
+          "status",
+          "channel",
+          "order_date",
+          "total_amount",
+          "discount_amount",
+          "shipping_fee",
+          "pay_amount"
+        ],
+        "order_items": [
+          "item_id",
+          "order_id",
+          "product_id",
+          "quantity",
+          "unit_price",
+          "subtotal"
+        ],
+        "shipments": [
+          "shipment_id",
+          "order_id",
+          "carrier",
+          "tracking_no",
+          "shipped_at",
+          "delivered_at",
+          "status"
+        ],
+        "reviews": [
+          "review_id",
+          "order_item_id",
+          "customer_id",
+          "product_id",
+          "rating",
+          "content",
+          "created_at"
+        ],
+        "products": [
+          "product_id",
+          "sku",
+          "name",
+          "category_id",
+          "brand",
+          "price",
+          "stock_qty",
+          "status",
+          "created_at"
+        ],
+        "payments": [
+          "payment_id",
+          "order_id",
+          "method",
+          "amount",
+          "status",
+          "paid_at"
+        ],
+        "customers": [
+          "customer_id",
+          "gender",
+          "province",
+          "city",
+          "vip_level",
+          "created_at"
+        ]
+      }
+    },
+    "support": {
+      "description": "客服。能查客户联系方式和订单物流，看不到金额明细、成本、支付、员工",
+      "group": "mcp-support",
+      "db_user": "mcp_support",
+      "secret_name_suffix": "db/support",
+      "tables": {
+        "customers": [
+          "customer_id",
+          "full_name",
+          "email",
+          "phone",
+          "vip_level"
+        ],
+        "addresses": [
+          "address_id",
+          "customer_id",
+          "recipient",
+          "phone",
+          "province",
+          "city",
+          "district",
+          "street",
+          "is_default"
+        ],
+        "orders": [
+          "order_id",
+          "order_no",
+          "customer_id",
+          "address_id",
+          "status",
+          "channel",
+          "order_date",
+          "pay_amount"
+        ],
+        "order_items": [
+          "item_id",
+          "order_id",
+          "product_id",
+          "quantity",
+          "unit_price",
+          "subtotal"
+        ],
+        "shipments": [
+          "shipment_id",
+          "order_id",
+          "carrier",
+          "tracking_no",
+          "shipped_at",
+          "delivered_at",
+          "status"
+        ],
+        "products": [
+          "product_id",
+          "sku",
+          "name",
+          "price",
+          "status"
+        ],
+        "reviews": [
+          "review_id",
+          "order_item_id",
+          "customer_id",
+          "product_id",
+          "rating",
+          "content",
+          "created_at"
+        ]
+      }
+    }
+  },
+  "all_tables": {
+    "categories": [
+      "category_id",
+      "name",
+      "parent_id",
+      "level"
+    ],
+    "suppliers": [
+      "supplier_id",
+      "name",
+      "contact_name",
+      "contact_phone",
+      "province",
+      "city",
+      "rating"
+    ],
+    "products": [
+      "product_id",
+      "sku",
+      "name",
+      "category_id",
+      "brand",
+      "price",
+      "cost_price",
+      "stock_qty",
+      "status",
+      "created_at"
+    ],
+    "product_suppliers": [
+      "product_id",
+      "supplier_id",
+      "purchase_price",
+      "lead_days"
+    ],
+    "customers": [
+      "customer_id",
+      "full_name",
+      "email",
+      "phone",
+      "gender",
+      "birth_date",
+      "province",
+      "city",
+      "vip_level",
+      "created_at"
+    ],
+    "addresses": [
+      "address_id",
+      "customer_id",
+      "recipient",
+      "phone",
+      "province",
+      "city",
+      "district",
+      "street",
+      "is_default"
+    ],
+    "employees": [
+      "employee_id",
+      "name",
+      "email",
+      "department",
+      "title",
+      "hire_date",
+      "salary",
+      "manager_id"
+    ],
+    "orders": [
+      "order_id",
+      "order_no",
+      "customer_id",
+      "address_id",
+      "status",
+      "channel",
+      "order_date",
+      "total_amount",
+      "discount_amount",
+      "shipping_fee",
+      "pay_amount"
+    ],
+    "order_items": [
+      "item_id",
+      "order_id",
+      "product_id",
+      "quantity",
+      "unit_price",
+      "subtotal"
+    ],
+    "payments": [
+      "payment_id",
+      "order_id",
+      "method",
+      "amount",
+      "status",
+      "paid_at",
+      "transaction_ref"
+    ],
+    "shipments": [
+      "shipment_id",
+      "order_id",
+      "carrier",
+      "tracking_no",
+      "shipped_at",
+      "delivered_at",
+      "status"
+    ],
+    "reviews": [
+      "review_id",
+      "order_item_id",
+      "customer_id",
+      "product_id",
+      "rating",
+      "content",
+      "created_at"
+    ]
+  }
+}

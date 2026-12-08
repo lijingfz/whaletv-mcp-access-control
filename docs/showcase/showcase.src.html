@@ -1,0 +1,1642 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhaleTV 数据库 MCP 权限控制：方案与原理</title>
+<style>
+/*__FONTS__*/
+:root{
+  --bg:#F2F3F7; --paper:#FFFFFF; --ink:#1B2140; --ink-2:#454B69; --ink-3:#6A7090; --mute:#9BA1B8;
+  --line:#DADDE6; --line-2:#C5C9D8; --wash:#E8EAF1;
+  --admin:#5B3CC4; --admin-t:#EEE9FB;
+  --sales:#0E7C79; --sales-t:#E2F2F1;
+  --support:#A35D0A; --support-t:#FBEFDF;
+  --deny:#C2334D; --deny-t:#FBE7EB;
+  --role:var(--admin); --role-t:var(--admin-t);
+  --f:'PuHui','PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',system-ui,sans-serif;
+  --mono:ui-monospace,'SF Mono',Menlo,Consolas,'Noto Sans Mono CJK SC',monospace;
+  --ease:cubic-bezier(.6,.05,.2,1);
+  --w:1180px;
+}
+body[data-who="sales"]{--role:var(--sales);--role-t:var(--sales-t)}
+body[data-who="support"]{--role:var(--support);--role-t:var(--support-t)}
+body[data-who="none"]{--role:var(--deny);--role-t:var(--deny-t)}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f);font-weight:400;font-size:17px;line-height:1.78;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:inherit}
+code,.mono{font-family:var(--mono);font-size:.86em}
+p{margin:0 0 1em}
+h1,h2,h3{font-weight:300;letter-spacing:.01em;margin:0}
+h3{font-weight:500;font-size:1.18rem;line-height:1.5;margin:0 0 .5em}
+:focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:4px}
+button{font:inherit;color:inherit}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* ---------- top bar ---------- */
+.bar{position:sticky;top:0;z-index:50;background:rgba(242,243,247,.92);backdrop-filter:saturate(1.4) blur(10px);border-bottom:1px solid var(--line)}
+.bar-in{max-width:calc(var(--w) + 80px);margin:0 auto;padding:10px 40px;display:flex;align-items:center;gap:28px}
+.brand{font-weight:500;font-size:.95rem;text-decoration:none;white-space:nowrap}
+.route{flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}
+.route::-webkit-scrollbar{display:none}
+.route ol{list-style:none;margin:0;padding:0;display:flex;position:relative}
+.route li{position:relative;flex:1 0 auto}
+.route li::before{content:"";position:absolute;left:0;right:0;top:9px;height:1px;background:var(--line-2)}
+.route li:first-child::before{left:50%}
+.route li:last-child::before{right:50%}
+.route a{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;padding:0 9px;text-decoration:none;font-size:.78rem;color:var(--ink-3);white-space:nowrap}
+.route a::before{content:"";width:9px;height:9px;margin-top:5px;border-radius:50%;background:var(--bg);border:1.5px solid var(--line-2);transition:background .25s,border-color .25s,transform .25s}
+.route a.on{color:var(--ink)}
+.route a.on::before{background:var(--role);border-color:var(--role);transform:scale(1.25)}
+.who{display:flex;gap:4px;flex-shrink:0}
+.who button{border:1px solid var(--line);background:var(--paper);border-radius:999px;padding:3px 11px 3px 9px;font-size:.8rem;cursor:pointer;display:flex;align-items:center;gap:6px;transition:border-color .2s,background .2s}
+.who button i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.who button[aria-pressed="true"]{border-color:var(--c);background:var(--ct)}
+
+/* ---------- layout ---------- */
+main{max-width:calc(var(--w) + 80px);margin:0 auto;padding:0 40px}
+.sec{padding:96px 0 40px;border-top:1px solid var(--line)}
+.sec:first-child{border-top:0}
+.sec-head{max-width:46rem;margin-bottom:36px}
+.sec-head h2{font-size:clamp(1.8rem,3.2vw,2.45rem);line-height:1.28;margin-bottom:.55em}
+.lede{color:var(--ink-2);font-size:1.06rem}
+.plate{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:28px}
+.plate+.plate,.plate+.grid2,.grid2+.plate{margin-top:24px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+.note{font-size:.88rem;color:var(--ink-3)}
+.tag{display:inline-block;font-size:.76rem;line-height:1.6;padding:0 8px;border-radius:999px;border:1px solid currentColor;white-space:nowrap}
+.k{font-family:var(--mono);font-size:.84em;background:var(--wash);padding:.05em .4em;border-radius:5px;white-space:nowrap}
+
+.ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.btn{border:1px solid var(--line-2);background:var(--paper);border-radius:999px;padding:5px 15px;font-size:.88rem;cursor:pointer;transition:background .2s,border-color .2s}
+.btn:hover{border-color:var(--ink)}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn[disabled]{opacity:.4;cursor:default}
+.steps-dots{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap}
+.steps-dots button{width:24px;height:24px;border-radius:50%;border:1px solid var(--line-2);background:var(--paper);font-size:.7rem;cursor:pointer;color:var(--ink-3);padding:0}
+.steps-dots button.done{background:var(--wash);color:var(--ink-2)}
+.steps-dots button.cur{background:var(--role);border-color:var(--role);color:#fff}
+
+pre.code{margin:0;background:var(--ink);color:#E6E8F2;border-radius:10px;padding:16px 18px;font-family:var(--mono);font-size:.8rem;line-height:1.7;overflow-x:auto;white-space:pre}
+pre.code .c{color:#8F96B8}
+pre.code .h{color:#F2C46D}
+
+details{border-top:1px solid var(--line)}
+details:last-child{border-bottom:1px solid var(--line)}
+summary{cursor:pointer;padding:14px 0;font-weight:500;list-style:none;display:flex;justify-content:space-between;gap:16px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";color:var(--ink-3);font-weight:300;font-size:1.3rem;line-height:1}
+details[open] summary::after{content:"−"}
+details>div{padding:0 0 18px;color:var(--ink-2)}
+
+table.t{width:100%;border-collapse:collapse;font-size:.92rem}
+table.t th{text-align:left;font-weight:500;color:var(--ink-3);font-size:.8rem;padding:8px 12px;border-bottom:1px solid var(--line-2)}
+table.t td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.scroll{overflow-x:auto}
+
+/* ---------- hero ---------- */
+.hero{padding:84px 0 56px}
+.hero h1{font-size:clamp(2.3rem,5.2vw,4rem);line-height:1.16;max-width:15em;margin-bottom:.45em}
+.hero .lede{max-width:40rem;font-size:1.12rem}
+.persona{display:flex;flex-wrap:wrap;gap:10px;margin:34px 0 22px}
+.persona button{display:flex;align-items:center;gap:12px;border:1px solid var(--line);background:var(--paper);border-radius:14px;padding:10px 18px 10px 12px;cursor:pointer;text-align:left;transition:border-color .25s,background .25s,transform .25s}
+.persona button .av{width:34px;height:34px;border-radius:50%;background:var(--ct);color:var(--c);display:grid;place-items:center;font-weight:500;font-size:.95rem}
+.persona button b{display:block;font-weight:500;line-height:1.3}
+.persona button small{display:block;color:var(--ink-3);font-size:.78rem;line-height:1.4}
+.persona button[aria-pressed="true"]{border-color:var(--c);background:var(--ct)}
+.persona button[aria-pressed="true"] .av{background:var(--c);color:#fff}
+.autoplay{font-size:.82rem;color:var(--ink-3);display:flex;align-items:center;gap:8px;margin-left:6px}
+.autoplay[hidden]{display:none}
+.autoplay i{width:7px;height:7px;border-radius:50%;background:var(--role);animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.25}}
+
+.view{display:flex;flex-direction:column;gap:20px}
+.sql{font-family:var(--mono);font-size:.82rem;color:var(--ink-2);margin-bottom:14px;line-height:1.6;overflow-wrap:anywhere}
+.sql b{color:var(--ink);font-weight:600}
+.sql .rw{display:block;color:var(--role);transition:color .3s}
+.tbl-wrap{position:relative;overflow-x:auto;border-top:1px solid var(--line-2)}
+table.data{border-collapse:collapse;width:100%;font-size:.86rem;white-space:nowrap}
+table.data th{text-align:left;padding:10px 12px 8px;border-bottom:1px solid var(--line-2);vertical-align:bottom;transition:opacity .35s}
+table.data th .cn{display:block;font-weight:500;color:var(--ink)}
+table.data th .en{display:block;font-family:var(--mono);font-size:.72rem;color:var(--ink-3);font-weight:400}
+table.data th.off{opacity:.42}
+table.data th.off .cn::after{content:"已隐藏";font-size:.68rem;font-weight:400;color:var(--deny);margin-left:6px}
+table.data td{position:relative;padding:9px 12px;border-bottom:1px solid var(--line)}
+table.data td .ink{position:absolute;left:9px;right:9px;top:50%;height:1.15em;margin-top:-.6em;background:var(--ink);border-radius:2px;transform:scaleX(0);transform-origin:left center;transition:transform .42s var(--ease) var(--d,0ms)}
+table.data td.off .ink{transform:scaleX(1)}
+.deny-veil{position:absolute;inset:0;display:grid;place-items:center;background:rgba(251,231,235,0);pointer-events:none;opacity:0;transition:opacity .4s,background .4s}
+.tbl-wrap.denied .deny-veil{opacity:1;background:rgba(251,231,235,.86)}
+.deny-veil div{text-align:center;color:var(--deny);max-width:26rem;padding:0 20px}
+.deny-veil strong{display:block;font-size:1.5rem;font-weight:500;letter-spacing:.02em}
+.caption{margin-top:16px;color:var(--ink-2);font-size:.98rem;min-height:3.4em}
+
+.pass{display:flex;flex-wrap:wrap;align-items:center;gap:12px 30px;padding:14px 20px;border-radius:12px;background:var(--role-t);transition:background .35s}
+.pass .id{display:flex;flex-direction:column;min-width:9em}
+.pass .who-n{font-size:1.2rem;font-weight:500;line-height:1.3}
+.pass .who-e{font-family:var(--mono);font-size:.74rem;color:var(--ink-3)}
+.stamp{display:inline-block;font-family:var(--mono);font-size:.86rem;color:var(--role);border:1.5px solid var(--role);border-radius:6px;padding:2px 10px;transform:rotate(-3deg);transition:color .3s,border-color .3s}
+.stamp.go{animation:stamp .5s var(--ease)}
+@keyframes stamp{0%{transform:scale(1.9) rotate(-10deg);opacity:0}60%{transform:scale(.94) rotate(-2deg);opacity:1}100%{transform:scale(1) rotate(-3deg)}}
+.chain{list-style:none;margin:0 0 0 auto;padding:0;font-size:.9rem;display:flex;flex-wrap:wrap;gap:8px 32px}
+.chain li{display:flex;flex-direction:column;line-height:1.45}
+.chain li span:first-child{color:var(--ink-3);font-size:.76rem}
+.chain li span:last-child{font-weight:500}
+
+/* ---------- layers ---------- */
+svg{display:block;width:100%;height:auto;font-family:var(--f)}
+.lane-t{font-size:15px;font-weight:500;fill:var(--ink)}
+.lane-s{font-size:12px;fill:var(--ink-3)}
+.gate-r{fill:var(--wash)}
+.gate-t{font-size:14px;font-weight:500;fill:var(--ink);text-anchor:middle}
+.gate-s{font-size:11.5px;fill:var(--ink-3);text-anchor:middle}
+.lane-line{stroke:var(--line-2);stroke-width:1;stroke-dasharray:3 5}
+.end-t{font-size:13px;fill:var(--ink-2)}
+.xmark{stroke:var(--deny);stroke-width:2.4;stroke-linecap:round}
+.layer-key{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-top:26px;border-top:1px solid var(--line-2)}
+.layer-key div{padding:16px 22px 0 0}
+.layer-key div+div{padding-left:22px;border-left:1px solid var(--line)}
+.layer-key b{display:block;font-weight:500;margin-bottom:4px}
+.layer-key p{font-size:.92rem;color:var(--ink-2);margin:0}
+
+/* ---------- journey ---------- */
+.jr{display:flex;flex-direction:column;gap:18px}
+#jr{max-height:min(600px,60vh)}
+.jr-below{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.9fr);gap:28px;border-top:1px solid var(--line-2);padding-top:18px}
+.jr-narr .steps-dots{margin:14px 0 0}
+.zone{fill:#F7F8FB;stroke:var(--line);stroke-dasharray:4 4}
+.zone-t{font-size:13.5px;fill:var(--ink-3)}
+.node rect{fill:var(--paper);stroke:var(--line-2);stroke-width:1.2;transition:stroke .3s,fill .3s}
+.node .nt{font-size:17px;font-weight:500;fill:var(--ink);text-anchor:middle}
+.node .ns{font-size:13.5px;fill:var(--ink-3);text-anchor:middle}
+.node.on rect{stroke:var(--role);stroke-width:2;fill:var(--role-t)}
+.node.bad rect{stroke:var(--deny);stroke-width:2;fill:var(--deny-t)}
+.wire{fill:none;stroke:var(--line-2);stroke-width:1.4;transition:stroke .3s}
+.wire.live{stroke:var(--role);stroke-width:2;stroke-dasharray:6 6;animation:flow .6s linear infinite}
+.wire.used{stroke:#A9AEC4}
+@keyframes flow{to{stroke-dashoffset:-12}}
+.pkt circle.core{fill:var(--role);transition:fill .3s}
+.pkt circle.halo{fill:var(--role);opacity:.18;transition:fill .3s}
+.pkt.bad circle{fill:var(--deny)}
+.plabel rect{fill:var(--ink)}
+.plabel text{fill:#fff;font-size:13px;font-family:var(--mono)}
+.jr-cap{min-height:7.6em}
+.jr-cap h3{margin-bottom:.3em}
+.jr-cap p{color:var(--ink-2);margin:0;max-width:44rem}
+.jr-ctrl{margin-top:10px}
+
+.tok{font-size:.84rem}
+.tok h4{margin:0 0 8px;font-weight:500;font-size:.82rem;color:var(--ink-3)}
+.tok dl{margin:0;display:grid;grid-template-columns:auto 1fr;column-gap:12px}
+.tok dt{font-family:var(--mono);font-size:.74rem;color:var(--ink-3);padding:5px 0;border-top:1px dashed var(--line)}
+.tok dd{margin:0;font-family:var(--mono);font-size:.78rem;padding:5px 6px;border-top:1px dashed var(--line);word-break:break-all;color:var(--mute);transition:color .3s}
+.tok dd.set{color:var(--ink)}
+.tok dd.fresh{animation:fresh 1s var(--ease)}
+@keyframes fresh{0%{background:var(--role-t)}100%{background:transparent}}
+.checks{list-style:none;margin:0;padding:0}
+.checks li{display:flex;gap:9px;align-items:flex-start;padding:3px 0;color:var(--ink-3);font-size:.82rem;line-height:1.5}
+.checks li i{flex:0 0 18px;height:18px;border-radius:50%;border:1.5px solid var(--line-2);display:grid;place-items:center;font-style:normal;font-size:.7rem;margin-top:1px;transition:all .25s}
+.checks li.ok{color:var(--ink)}
+.checks li.ok i{background:var(--ink);border-color:var(--ink);color:#fff}
+.checks li.ok i::before{content:"✓"}
+.checks li.no{color:var(--deny)}
+.checks li.no i{background:var(--deny);border-color:var(--deny);color:#fff}
+.checks li.no i::before{content:"✕"}
+.checks li.skip{opacity:.45}
+.checks li small{display:block;color:var(--ink-3);font-size:.74rem}
+
+/* ---------- saml ---------- */
+.saml{display:grid;grid-template-columns:1fr minmax(180px,.9fr) 1fr;gap:0;align-items:stretch}
+.party{border:1px solid var(--line-2);border-radius:14px;padding:18px;background:var(--paper)}
+.party h3{font-size:1.02rem;margin:0}
+.party .role-s{font-size:.8rem;color:var(--ink-3);margin-bottom:12px}
+.slot{border-top:1px dashed var(--line);padding:8px 0}
+.slot .lb{font-size:.76rem;color:var(--ink-3)}
+.slot .vl{font-family:var(--mono);font-size:.76rem;color:var(--mute);word-break:break-all;min-height:1.4em;transition:color .3s}
+.slot.set .vl{color:var(--ink)}
+.slot.hit{animation:hit 1.1s var(--ease)}
+.slot.bad .vl{color:var(--deny)}
+@keyframes hit{0%,40%{background:var(--role-t);box-shadow:-10px 0 0 var(--role-t),10px 0 0 var(--role-t)}100%{background:transparent;box-shadow:none}}
+.wire-lane{position:relative;display:flex;flex-direction:column;justify-content:center;padding:0 6px}
+.wire-lane::before{content:"";position:absolute;left:6px;right:6px;top:50%;border-top:1px dashed var(--line-2)}
+.env{position:relative;margin:0 auto;max-width:92%;background:var(--ink);color:#EEF0F8;border-radius:10px;padding:10px 12px;font-size:.76rem;line-height:1.55;opacity:0;transform:translateX(0);transition:opacity .3s}
+.env b{display:block;font-weight:500;color:#fff;font-size:.82rem;margin-bottom:2px}
+.env code{font-size:.72rem;color:#F2C46D;word-break:break-all}
+.env.bad{background:var(--deny)}
+.saml-cap{margin-top:20px;min-height:4.6em}
+.saml-cap .ph{font-size:.8rem;color:var(--ink-3)}
+.saml-cap p{margin:0;color:var(--ink-2);max-width:46rem}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.chip{font-family:var(--mono);font-size:.72rem;border:1px solid var(--line-2);border-radius:999px;padding:0 8px;color:var(--ink-3);transition:all .3s}
+.chip.me{border-color:var(--role);background:var(--role-t);color:var(--role)}
+.b64{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-top:6px}
+.b64 .str{font-family:var(--mono);font-size:.86rem;letter-spacing:.02em;background:var(--wash);padding:6px 12px;border-radius:8px;min-width:22em}
+
+/* ---------- activation ---------- */
+.mcp3{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border-top:1px solid var(--line-2)}
+.mcp3>div{padding:18px 22px 4px 0}
+.mcp3>div+div{padding-left:22px;border-left:1px solid var(--line)}
+.mcp3 b{font-weight:500}
+.mcp3 pre.code{margin-top:10px;font-size:.74rem}
+.tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.act{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:28px;align-items:start}
+.phases{list-style:none;margin:0;padding:0;counter-reset:ph}
+.phases li{position:relative;padding:12px 0 12px 46px;border-top:1px solid var(--line);color:var(--ink-3);transition:color .3s}
+.phases li::before{counter-increment:ph;content:counter(ph);position:absolute;left:0;top:12px;width:28px;height:28px;border-radius:50%;border:1.5px solid var(--line-2);display:grid;place-items:center;font-size:.8rem;transition:all .3s}
+.phases li b{display:block;font-weight:500;color:inherit}
+.phases li p{margin:2px 0 0;font-size:.9rem}
+.phases li.on{color:var(--ink)}
+.phases li.on::before{background:var(--role);border-color:var(--role);color:#fff}
+.phases li.done{color:var(--ink-2)}
+.phases li.done::before{background:var(--wash);border-color:var(--wash)}
+.kiro{background:var(--ink);color:#DCE0EE;border-radius:14px;padding:16px 18px 18px;font-family:var(--mono);font-size:.78rem;line-height:1.7}
+.kiro .tt{color:#8F96B8;margin-bottom:8px;display:flex;justify-content:space-between}
+.kiro .row{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid rgba(255,255,255,.08)}
+.kiro .row .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kiro .row.ign{color:#7C83A3}
+.kiro .st{border-radius:999px;padding:0 9px;font-size:.72rem;white-space:nowrap;border:1px solid #5A6185;color:#AEB4CC;transition:all .3s}
+.kiro .st.warn{border-color:#E0A34A;color:#F2C46D}
+.kiro .st.ok{border-color:#53B89A;color:#7FD6BA}
+.kiro .st.bad{border-color:#E36A80;color:#F0A0AE}
+.kiro .sub{color:#8F96B8;font-size:.72rem;padding-left:20px;min-height:1.4em}
+.http{margin-top:14px;display:grid;gap:8px}
+.http pre.code{font-size:.72rem;padding:12px 14px;opacity:.18;transition:opacity .45s;white-space:pre-wrap;overflow-wrap:anywhere}
+.http pre.code.show{opacity:1}
+.http pre.code .lbl{display:block;color:#8F96B8;margin-bottom:2px}
+
+.scen{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.scen button{border:1px solid var(--line-2);background:var(--paper);border-radius:999px;padding:5px 14px;font-size:.86rem;cursor:pointer}
+.scen button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+.gate5{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:28px;align-items:center}
+.gate5 .checks{border-top:0;margin:0;padding:0}
+.gate5 .checks li{font-size:.92rem;padding:7px 0;border-top:1px dashed var(--line)}
+.verdict{border-radius:14px;padding:22px;text-align:center;border:1px dashed var(--line-2);color:var(--ink-3);transition:all .35s}
+.verdict strong{display:block;font-size:1.25rem;font-weight:500;color:inherit;white-space:nowrap}
+.verdict.ok{border:1px solid var(--ink);color:var(--ink);background:var(--wash)}
+.verdict.no{border:1px solid var(--deny);color:var(--deny);background:var(--deny-t)}
+
+/* ---------- database ---------- */
+.mapchain{display:flex;flex-wrap:wrap;align-items:stretch;gap:0;margin:4px 0 6px}
+.mapchain div{flex:1 1 140px;padding:10px 14px;border:1px solid var(--line);margin:0 -1px -1px 0;background:var(--paper)}
+.mapchain small{display:block;color:var(--ink-3);font-size:.74rem}
+.mapchain span{display:block;font-family:var(--mono);font-size:.8rem;color:var(--role);transition:color .3s}
+.mapchain span.swap{animation:swap .45s var(--ease)}
+@keyframes swap{0%{opacity:0;transform:translateY(6px)}100%{opacity:1;transform:none}}
+.mx-tabs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px}
+.mx-sum{margin-left:auto;font-size:.9rem;color:var(--ink-2)}
+.mx-sum b{color:var(--role);font-weight:500}
+.mx{display:grid;grid-template-columns:150px 1fr;border-top:1px solid var(--line-2)}
+.mx>div{padding:9px 0;border-bottom:1px solid var(--line)}
+.mx .tn{font-weight:500;font-size:.92rem;padding-right:12px;transition:color .3s,opacity .3s}
+.mx .tn small{display:block;font-weight:400;font-size:.72rem;color:var(--ink-3)}
+.mx .cols{display:flex;flex-wrap:wrap;gap:5px;align-items:center;transition:opacity .3s}
+.col{position:relative;font-family:var(--mono);font-size:.72rem;padding:1px 7px;border-radius:5px;border:1px solid var(--line);color:var(--ink-2);background:var(--paper);overflow:hidden}
+.col::after{content:"";position:absolute;inset:0;background:var(--ink);transform:scaleX(0);transform-origin:left;transition:transform .4s var(--ease) var(--d,0ms)}
+.col.off::after{transform:scaleX(1)}
+.col.sens{border-color:#E9C9D0}
+.mx .gone .tn,.mx .gone{opacity:.38}
+.mx .gone-l{font-size:.74rem;color:var(--deny);margin-left:4px}
+.legend{display:flex;flex-wrap:wrap;gap:18px;font-size:.8rem;color:var(--ink-3);margin-top:14px}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend i{display:inline-block;width:26px;height:12px;border-radius:3px;border:1px solid var(--line)}
+
+/* ---------- defense ---------- */
+.dfx{display:grid;grid-template-columns:300px minmax(0,1fr);gap:28px;align-items:start}
+.opt{display:block;border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px;cursor:pointer;transition:border-color .2s,background .2s}
+.opt input{margin:0 8px 0 0;accent-color:var(--ink)}
+.opt:has(input:checked){border-color:var(--ink);background:var(--wash)}
+.opt code{display:block;margin-top:6px;font-size:.74rem;color:var(--ink-2);white-space:normal;word-break:break-all}
+.switch{display:flex;align-items:center;gap:12px;margin:16px 0;cursor:pointer;font-size:.92rem}
+.switch input{appearance:none;width:44px;height:24px;border-radius:999px;background:var(--line-2);position:relative;cursor:pointer;transition:background .25s;flex-shrink:0;margin:0}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .25s var(--ease)}
+.switch input:checked{background:var(--support)}
+.switch input:checked::after{transform:translateX(20px)}
+.dgate rect{fill:var(--wash);transition:fill .3s}
+.dgate.bad rect{fill:var(--deny)}
+.dgate.ok rect{fill:var(--ink)}
+.dgate.loose rect{fill:var(--support)}
+.dgate text{font-size:13px;font-weight:500;fill:var(--ink);text-anchor:middle}
+.dgate .gs{font-size:11.5px;font-weight:400;fill:var(--ink-3)}
+.dres{margin-top:16px;min-height:7.5em}
+.dres .msg{font-family:var(--mono);font-size:.8rem;border-radius:10px;padding:12px 14px;line-height:1.6}
+.dres .msg.no{background:var(--deny-t);color:var(--deny)}
+.dres .msg.ok{background:var(--wash);color:var(--ink)}
+.dres table{margin-top:6px;font-family:var(--f);font-size:.86rem;border-collapse:collapse}
+.dres td{padding:2px 18px 2px 0}
+.audit-line{margin-top:10px;font-family:var(--mono);font-size:.74rem;color:var(--ink-3);word-break:break-all}
+
+/* ---------- audit ---------- */
+.log{display:grid;gap:10px}
+.log .ln{display:grid;grid-template-columns:62px 1fr;gap:14px;align-items:start;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.log .ln .d{font-size:.8rem;font-weight:500;border-radius:999px;text-align:center;padding:1px 0}
+.log .ln .d.ok{background:var(--wash);color:var(--ink)}
+.log .ln .d.no{background:var(--deny-t);color:var(--deny)}
+.log .kv{font-family:var(--mono);font-size:.76rem;color:var(--ink-2);display:flex;flex-wrap:wrap;gap:4px 16px}
+.log .kv span b{color:var(--ink-3);font-weight:400}
+
+/* ---------- timeline ---------- */
+.tl{list-style:none;margin:0;padding:0;counter-reset:tl}
+.tl>li{display:grid;grid-template-columns:200px minmax(0,1fr);gap:28px;padding:22px 0;border-top:1px solid var(--line)}
+.tl>li:first-child{border-top:0}
+.tl .when{position:relative;padding-left:44px}
+.tl .when::before{counter-increment:tl;content:counter(tl);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:.84rem}
+.tl .when b{display:block;font-weight:500}
+.tl .when small{display:block;color:var(--ink-3);font-size:.8rem}
+.tl ul{margin:0;padding-left:1.1em;color:var(--ink-2);font-size:.95rem}
+.tl ul li{margin-bottom:.25em}
+.cmd{display:inline-block;font-family:var(--mono);font-size:.8rem;background:var(--ink);color:#fff;border-radius:6px;padding:1px 9px;margin:0 0 8px}
+
+.acts{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border-top:1px solid var(--line-2)}
+.acts>div{padding:18px 20px 18px 0;border-bottom:1px solid var(--line)}
+.acts>div:not(:nth-child(3n+1)){padding-left:20px;border-left:1px solid var(--line)}
+.acts .n{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.acts .n i{width:28px;height:28px;border-radius:50%;border:1.5px solid var(--c,var(--ink));color:var(--c,var(--ink));display:grid;place-items:center;font-style:normal;font-size:.8rem;font-weight:500}
+.acts .n b{font-weight:500}
+.acts .n small{color:var(--ink-3);margin-left:auto;font-size:.78rem}
+.acts p{font-size:.9rem;color:var(--ink-2);margin:0 0 .4em}
+.acts .q{font-size:.86rem;border-left:2px solid var(--c,var(--line-2));padding-left:10px;margin:6px 0;color:var(--ink)}
+
+.vlist{list-style:none;margin:0;padding:0;columns:2;column-gap:40px}
+.vlist li{break-inside:avoid;display:flex;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-size:.94rem}
+.vlist li i{flex:0 0 20px;height:20px;border-radius:50%;background:var(--ink);color:#fff;font-style:normal;font-size:.7rem;display:grid;place-items:center;margin-top:3px}
+.vlist li.wait i{background:transparent;border:1.5px dashed var(--ink-3);color:var(--ink-3)}
+.vlist li small{display:block;color:var(--ink-3);font-size:.8rem}
+
+footer{max-width:calc(var(--w) + 80px);margin:60px auto 0;padding:28px 40px 60px;border-top:1px solid var(--line);color:var(--ink-3);font-size:.84rem;display:flex;flex-wrap:wrap;gap:12px 32px;justify-content:space-between}
+
+/* ---------- responsive ---------- */
+@media (max-width:1020px){
+  .act,.gate5,.dfx,.jr-below{grid-template-columns:minmax(0,1fr)}
+  .bar-in{gap:16px;padding:8px 20px}
+  .brand{display:none}
+}
+@media (max-width:760px){
+  body{font-size:16px}
+  main{padding:0 18px}
+  .sec{padding:64px 0 24px}
+  .plate{padding:18px;border-radius:14px}
+  .grid2,.layer-key,.mcp3,.acts{grid-template-columns:minmax(0,1fr)}
+  .svgx{overflow-x:auto;margin:0 -6px;padding:0 6px}
+  .svgx svg{min-width:720px}
+  #jr{max-height:none}
+  .hero{padding:48px 0 32px}
+  .hero h1{font-size:2.05rem}
+  .persona{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .persona button{padding:8px 10px;gap:8px}
+  .persona button small{display:none}
+  .persona button .av{width:28px;height:28px;font-size:.85rem}
+  .autoplay{grid-column:1/-1;margin:0}
+  .chain{margin-left:0;gap:8px 22px}
+  .verdict strong{white-space:normal}
+  .layer-key div+div,.mcp3>div+div,.acts>div:not(:nth-child(3n+1)){padding-left:0;border-left:0}
+  .acts>div{padding-right:0}
+  .saml{grid-template-columns:1fr;gap:10px}
+  .wire-lane{min-height:120px}
+  .wire-lane::before{left:50%;right:auto;top:0;bottom:0;border-top:0;border-left:1px dashed var(--line-2)}
+  .tl>li{grid-template-columns:1fr;gap:10px}
+  .mx{grid-template-columns:1fr}
+  .mx .tn{border-bottom:0;padding-bottom:0}
+  .vlist{columns:1}
+  .who button span{display:none}
+  .who button{padding:6px}
+  .bar-in{padding:8px 12px}
+  footer{padding:24px 18px 48px}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;transition-delay:0ms!important}
+  html{scroll-behavior:auto}
+}
+@media print{
+  .bar,.ctrl,.scen,.persona,.mx-tabs .btn{display:none}
+  .sec{break-inside:avoid-page}
+}
+</style>
+</head>
+<body data-who="admin">
+<a class="vh" href="#main">跳到正文</a>
+
+<header class="bar">
+  <div class="bar-in">
+    <a class="brand" href="#top">WhaleTV 数据库 MCP 权限控制</a>
+    <nav class="route" aria-label="章节">
+      <ol>
+        <li><a href="#top">视野</a></li>
+        <li><a href="#layers">三层</a></li>
+        <li><a href="#journey">旅程</a></li>
+        <li><a href="#saml">SAML</a></li>
+        <li><a href="#activate">激活</a></li>
+        <li><a href="#database">账号</a></li>
+        <li><a href="#defense">防线</a></li>
+        <li><a href="#audit">审计</a></li>
+        <li><a href="#deploy">部署</a></li>
+        <li><a href="#demo">演示</a></li>
+        <li><a href="#verify">验证</a></li>
+        <li><a href="#faq">问答</a></li>
+      </ol>
+    </nav>
+    <div class="who" role="group" aria-label="切换演示身份">
+      <button type="button" data-who="admin" style="--c:var(--admin);--ct:var(--admin-t)" title="lijing，管理员"><i></i><span>lijing</span></button>
+      <button type="button" data-who="sales" style="--c:var(--sales);--ct:var(--sales-t)" title="jing，销售分析"><i></i><span>jing</span></button>
+      <button type="button" data-who="support" style="--c:var(--support);--ct:var(--support-t)" title="lijingfz，客服"><i></i><span>lijingfz</span></button>
+      <button type="button" data-who="none" style="--c:var(--deny);--ct:var(--deny-t)" title="jingamz，未授权"><i></i><span>jingamz</span></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ======================================================= HERO -->
+<section class="sec hero" id="top" data-sec>
+  <h1>同一个 MCP 端点，<br>每个人看到的数据不一样</h1>
+  <p class="lede">Kiro 和 AWS Quick 接入同一个部署在 Amazon Bedrock AgentCore 上的数据库 MCP。身份来自 IAM Identity Center，权限分三层落实：看不看得到这个 MCP，连不连得上，能查哪些表和哪些列。</p>
+
+  <div class="persona" role="group" aria-label="选择一个演示身份">
+    <button type="button" data-who="admin" style="--c:var(--admin);--ct:var(--admin-t)"><span class="av">管</span><span><b>lijing</b><small>管理员，组 mcp-admin</small></span></button>
+    <button type="button" data-who="sales" style="--c:var(--sales);--ct:var(--sales-t)"><span class="av">销</span><span><b>jing</b><small>销售分析，组 mcp-sales-analyst</small></span></button>
+    <button type="button" data-who="support" style="--c:var(--support);--ct:var(--support-t)"><span class="av">客</span><span><b>lijingfz</b><small>客服，组 mcp-support</small></span></button>
+    <button type="button" data-who="none" style="--c:var(--deny);--ct:var(--deny-t)"><span class="av">无</span><span><b>jingamz</b><small>不在任何 mcp-* 组</small></span></button>
+    <span class="autoplay" id="hero-auto" hidden><i></i>自动轮播中 <button type="button" class="btn" id="hero-stop">停止</button></span>
+  </div>
+
+  <div class="plate view">
+    <div class="pass" aria-label="当前身份的令牌摘要">
+      <div class="id"><span class="who-n" id="pass-user"></span><span class="who-e" id="pass-email"></span></div>
+      <span class="stamp" id="pass-stamp"></span>
+      <ul class="chain">
+        <li><span>数据角色</span><span id="pass-role"></span></li>
+        <li><span>MySQL 账号</span><span id="pass-db"></span></li>
+        <li><span>可见的表</span><span id="pass-tables"></span></li>
+        <li><span>可见的列</span><span id="pass-cols"></span></li>
+      </ul>
+    </div>
+    <div>
+      <div class="sql" id="hero-sql"></div>
+      <div class="tbl-wrap" id="hero-wrap">
+        <table class="data" id="hero-tbl" aria-describedby="hero-cap"></table>
+        <div class="deny-veil" aria-hidden="true"><div><strong>401 Authorization denied</strong>AgentCore 在请求进入 MCP Server 之前就拒绝了：令牌里没有任何 mcp-* 组。</div></div>
+      </div>
+      <p class="caption" id="hero-cap" aria-live="polite"></p>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= LAYERS -->
+<section class="sec" id="layers" data-sec>
+  <div class="sec-head">
+    <h2>权限分三层，每层由不同的组件负责</h2>
+    <p class="lede">三层共用同一套组：<span class="k">mcp-admin</span> <span class="k">mcp-sales-analyst</span> <span class="k">mcp-support</span>，定义在 IAM Identity Center。管理员只维护组成员，三层同时生效。</p>
+  </div>
+  <div class="plate">
+    <div class="svgx"><svg id="lay" viewBox="0 0 1000 330" role="img" aria-label="四个身份依次通过 L0、L1、L2 三道关的示意动画"></svg></div>
+    <div class="ctrl" style="margin-top:10px"><button type="button" class="btn" id="lay-replay">重新播放</button></div>
+    <div class="layer-key">
+      <div><b>L0 可见性</b><p>谁能在客户端里看到并安装这个 MCP。Kiro 用企业 MCP 注册表，Quick 把连接器按组共享。属于治理层，减少暴露面。</p></div>
+      <div><b>L1 连接</b><p>谁能连上 MCP。Identity Center 只给已分配的组签发 SAML 断言；AgentCore 的 JWT Authorizer 在请求进入容器前校验令牌。这是硬保证。</p></div>
+      <div><b>L2 数据</b><p>连上后能查哪些表和列。MCP Server 解析 SQL 对照策略；每个角色用专属 MySQL 账号，列级 GRANT 再拦一次。两道防线相互独立。</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= JOURNEY -->
+<section class="sec" id="journey" data-sec>
+  <div class="sec-head">
+    <h2>一次查询要经过的每一个环节</h2>
+    <p class="lede">从客户端第一次连接，到拿到查询结果，一共 12 步。圆点是请求，图下方是这次请求携带的访问令牌和 AgentCore 的校验结果。切换上方的身份，流程会跟着变；选 jingamz 可以看到请求在哪里被拦下。</p>
+  </div>
+  <div class="plate">
+    <div class="jr">
+        <div class="svgx"><svg id="jr" viewBox="0 0 1110 548" role="img" aria-label="请求在客户端、Cognito、Identity Center、Pre Token Lambda、AgentCore、MCP Server 与数据层之间流转的动画">
+          <rect class="zone" x="352" y="262" width="376" height="276" rx="16"/>
+          <text class="zone-t" x="368" y="286">Amazon Bedrock AgentCore Runtime</text>
+          <rect class="zone" x="772" y="262" width="326" height="276" rx="16"/>
+          <text class="zone-t" x="788" y="286">VPC 私有子网</text>
+
+          <path class="wire" id="p1" d="M220,296 C300,296 290,346 370,346"/>
+          <path class="wire" id="p2" d="M220,262 C300,262 290,98 370,98"/>
+          <path class="wire" id="p3" d="M590,80 C690,80 690,58 790,58"/>
+          <path class="wire" id="p4" d="M790,86 C690,86 690,114 590,114"/>
+          <path class="wire" id="p5" d="M590,128 C690,128 690,188 790,188"/>
+          <path class="wire" id="p6" d="M930,150 L930,104"/>
+          <path class="wire" id="p10" d="M540,388 L540,428"/>
+          <path class="wire" id="p11" d="M710,452 C752,452 750,334 790,334"/>
+          <path class="wire" id="p12" d="M710,472 C752,472 752,406 790,406"/>
+          <path class="wire" id="p13" d="M710,494 C750,494 750,484 790,484"/>
+          <path class="wire" id="p14" d="M370,500 C220,500 125,440 125,330"/>
+
+          <g class="node" id="n-client"><rect x="30" y="232" width="190" height="96" rx="12"/><text class="nt" x="125" y="274">Kiro / AWS Quick</text><text class="ns" x="125" y="298">MCP 客户端</text></g>
+          <g class="node" id="n-cognito"><rect x="370" y="56" width="220" height="84" rx="12"/><text class="nt" x="480" y="92">Amazon Cognito</text><text class="ns" x="480" y="116">OAuth 授权服务器</text></g>
+          <g class="node" id="n-idc"><rect x="790" y="20" width="280" height="84" rx="12"/><text class="nt" x="930" y="56">IAM Identity Center</text><text class="ns" x="930" y="80">用户、组、SAML 应用</text></g>
+          <g class="node" id="n-lambda"><rect x="790" y="150" width="280" height="76" rx="12"/><text class="nt" x="930" y="182">Pre Token Lambda</text><text class="ns" x="930" y="206">查组，写入 mcp_groups</text></g>
+          <g class="node" id="n-authz"><rect x="370" y="304" width="340" height="84" rx="12"/><text class="nt" x="540" y="340">JWT Authorizer</text><text class="ns" x="540" y="364">L1：五项校验</text></g>
+          <g class="node" id="n-mcp"><rect x="370" y="428" width="340" height="94" rx="12"/><text class="nt" x="540" y="466">MCP Server</text><text class="ns" x="540" y="492" id="jr-mcprole">角色：尚未识别</text></g>
+          <g class="node" id="n-ssm"><rect x="790" y="304" width="290" height="60" rx="12"/><text class="nt" x="935" y="331">SSM 参数</text><text class="ns" x="935" y="352">L2 表、列策略</text></g>
+          <g class="node" id="n-sm"><rect x="790" y="376" width="290" height="60" rx="12"/><text class="nt" x="935" y="403">Secrets Manager</text><text class="ns" x="935" y="424">角色数据库账号</text></g>
+          <g class="node" id="n-db"><rect x="790" y="448" width="290" height="76" rx="12"/><text class="nt" x="935" y="480">Aurora MySQL</text><text class="ns" x="935" y="504">列级 GRANT</text></g>
+
+          <g class="plabel" id="jr-label" opacity="0"><rect rx="6" height="24"/><text y="16"></text></g>
+          <g class="pkt" id="jr-pkt" opacity="0"><circle class="halo" r="15"/><circle class="core" r="7"/></g>
+          <g id="jr-x" opacity="0"><line class="xmark" x1="-11" y1="-11" x2="11" y2="11"/><line class="xmark" x1="11" y1="-11" x2="-11" y2="11"/></g>
+        </svg></div>
+      <div class="jr-below">
+        <div class="jr-narr">
+          <div class="jr-cap" aria-live="polite"><h3 id="jr-title"></h3><p id="jr-text"></p></div>
+          <div class="ctrl jr-ctrl">
+            <button type="button" class="btn pri" id="jr-play">播放</button>
+            <button type="button" class="btn" id="jr-prev">上一步</button>
+            <button type="button" class="btn" id="jr-next">下一步</button>
+            <button type="button" class="btn" id="jr-reset">从头开始</button>
+          </div>
+          <div class="steps-dots" id="jr-dots" aria-label="跳到某一步"></div>
+        </div>
+        <div class="tok" aria-label="访问令牌内容">
+          <h4>这次请求携带的访问令牌（JWT）</h4>
+          <dl id="jr-tok">
+            <dt>iss</dt><dd data-k="iss">尚未签发</dd>
+            <dt>client_id</dt><dd data-k="client_id">—</dd>
+            <dt>scope</dt><dd data-k="scope">—</dd>
+            <dt>username</dt><dd data-k="username">—</dd>
+            <dt>email</dt><dd data-k="email">—</dd>
+            <dt>mcp_groups</dt><dd data-k="mcp_groups">—</dd>
+            <dt>exp</dt><dd data-k="exp">—</dd>
+          </dl>
+        </div>
+        <div class="tok">
+          <h4>AgentCore 的五项校验</h4>
+          <ul class="checks" id="jr-checks" aria-label="AgentCore 校验项"></ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= SAML -->
+<section class="sec" id="saml" data-sec>
+  <div class="sec-head">
+    <h2>Identity Center 和 Cognito 如何通过 SAML 对上号</h2>
+    <p class="lede">AgentCore 需要一个 OAuth 授权服务器签发的 JWT，Identity Center 只提供 SAML 登录，所以中间放了 Cognito：它对 Identity Center 是 SAML 服务提供方，对 Kiro 和 Quick 是 OAuth 授权服务器。双方先互相登记对方的地址和标识，之后每次登录都靠这些信息对上号。</p>
+  </div>
+  <div class="plate">
+    <div class="saml">
+      <div class="party" id="sp">
+        <h3>Amazon Cognito</h3>
+        <div class="role-s">SAML 服务提供方，存着 Identity Center 的信息</div>
+        <div class="slot" data-s="meta"><div class="lb">IdP 元数据 URL</div><div class="vl">等待登记</div></div>
+        <div class="slot" data-s="cert"><div class="lb">签名证书与 NameID 格式</div><div class="vl">等待登记</div></div>
+        <div class="slot" data-s="acs"><div class="lb">ACS 地址（接收断言）</div><div class="vl">…/saml2/idpresponse</div></div>
+        <div class="slot" data-s="fed"><div class="lb">联邦用户</div><div class="vl">—</div></div>
+        <div class="slot" data-s="groups"><div class="lb">令牌 mcp_groups（Pre Token Lambda）</div><div class="vl">—</div></div>
+      </div>
+      <div class="wire-lane"><div class="env" id="env"></div></div>
+      <div class="party" id="idp">
+        <h3>IAM Identity Center</h3>
+        <div class="role-s">SAML 身份提供方，应用 whaletv-mcp-cognito</div>
+        <div class="slot" data-s="acsr"><div class="lb">Application ACS URL</div><div class="vl">等待登记</div></div>
+        <div class="slot" data-s="aud"><div class="lb">Application SAML audience</div><div class="vl">等待登记</div></div>
+        <div class="slot" data-s="map"><div class="lb">属性映射</div><div class="vl">等待配置</div></div>
+        <div class="slot" data-s="assign"><div class="lb">已分配的组</div><div class="vl"><div class="chips" id="saml-chips"></div></div></div>
+      </div>
+    </div>
+    <div class="saml-cap" aria-live="polite"><div class="ph" id="saml-ph"></div><h3 id="saml-title"></h3><p id="saml-text"></p></div>
+    <div class="ctrl">
+      <button type="button" class="btn pri" id="saml-play">播放</button>
+      <button type="button" class="btn" id="saml-prev">上一步</button>
+      <button type="button" class="btn" id="saml-next">下一步</button>
+      <button type="button" class="btn" id="saml-reset">从头开始</button>
+      <div class="steps-dots" id="saml-dots"></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="plate">
+      <h3>元数据 URL 可以从应用 ARN 推导出来</h3>
+      <p class="note" style="margin-bottom:10px">URL 末段是 <span class="k">base64("账户 ID_ins-应用 ID")</span>。部署脚本据此自动生成元数据 URL，并实际拉取一次确认有效。下面用 AWS 文档的示例账户演示。</p>
+      <div class="b64"><span class="str" id="b64">MTExMTIyMjIzMzMzX2lucy03MjIzMTYwZDZkNjVhMWM0</span><button type="button" class="btn" id="b64-btn">解码</button></div>
+    </div>
+    <div class="plate">
+      <h3>为什么组要靠 Lambda 补上</h3>
+      <p style="margin:0;color:var(--ink-2)">Identity Center 自定义 SAML 应用的属性映射只支持用户属性，断言里没有组。Pre Token Lambda 在 Cognito 签发令牌前，用 email 查 Identity Store，把 <span class="k">mcp-</span> 开头的组写进自定义 claim <span class="k">mcp_groups</span>。实测发现对联邦用户 <span class="k">cognito:groups</span> 不会被覆盖，所以用自定义 claim。查询结果缓存 60 秒。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= ACTIVATE -->
+<section class="sec" id="activate" data-sec>
+  <div class="sec-head">
+    <h2>MCP 在 Kiro 里如何被激活和验证</h2>
+    <p class="lede">MCP（Model Context Protocol）规定 AI 客户端怎样发现和调用外部工具。大模型决定调用哪个工具、传什么参数，客户端负责执行调用，MCP Server 负责真正干活。</p>
+  </div>
+  <div class="plate">
+    <div class="mcp3">
+      <div><b>大模型</b><p class="note" style="margin:4px 0 0">读到工具列表和说明，决定调用 <span class="k">run_query</span>，并写出 SQL。被拒绝时，从错误信息里得知可用的表和列，换一种查法。</p></div>
+      <div><b>Kiro / Quick（MCP 客户端）</b><p class="note" style="margin:4px 0 0">用 JSON-RPC 2.0 通过 Streamable HTTP 与服务器通信：</p>
+        <pre class="code">initialize
+tools/list
+tools/call  run_query {"sql": "..."}</pre></div>
+      <div><b>MCP Server（AgentCore 托管）</b><p class="note" style="margin:4px 0 0">无状态容器，监听 0.0.0.0:8000/mcp，提供 4 个工具：</p>
+        <div class="tools"><span class="tag">whoami</span><span class="tag">list_tables</span><span class="tag">describe_table</span><span class="tag">run_query</span></div></div>
+    </div>
+  </div>
+
+  <div class="plate">
+    <div class="act">
+      <ol class="phases" id="phases">
+        <li data-p="0"><b>出现</b><p>管理员在 Kiro 控制台设置 MCP 注册表 URL。注册表里的服务器出现在面板中，初始为未启用；不在注册表里的服务器被忽略。</p></li>
+        <li data-p="1"><b>启用</b><p>用户选中它，或在 mcp.json 里写 <span class="k">"type": "registry"</span>。地址来自注册表，用户不能改；预先配置 clientId，因为 Cognito 不支持动态客户端注册。</p></li>
+        <li data-p="2"><b>认证</b><p>首次请求得到 401，客户端顺着响应头自动找到 Cognito，打开浏览器走授权码 + PKCE，登录 Identity Center 后拿到令牌。</p></li>
+        <li data-p="3"><b>连接</b><p>之后每次调用都带 Bearer 令牌。AgentCore 校验通过才转发给容器，面板显示已连接和 4 个工具。</p></li>
+      </ol>
+      <div>
+        <div class="kiro" aria-live="polite">
+          <div class="tt"><span>kiro-cli · /mcp</span><span id="kiro-clock">注册表已同步</span></div>
+          <div class="row"><span>●</span><span class="nm">whaletv-ecommerce-db</span><span class="st" id="kiro-st">未启用</span></div>
+          <div class="sub" id="kiro-sub">来自组织 MCP 注册表</div>
+          <div class="row ign"><span>○</span><span class="nm">awslabs.security-agent-mcp-server</span><span class="st">已忽略</span></div>
+          <div class="row ign"><span>○</span><span class="nm">AWS-Quick</span><span class="st">已忽略</span></div>
+          <div class="sub">不在注册表中的服务器不会启动</div>
+        </div>
+        <div class="http" id="http">
+          <pre class="code"><span class="lbl">① 不带令牌的请求，AgentCore 的回应</span>HTTP/2 401
+www-authenticate: Bearer resource_metadata="https://bedrock-agentcore.us-east-1.amazonaws.com/runtimes/&lt;ARN&gt;/invocations/.well-known/oauth-protected-resource?qualifier=DEFAULT", scope="whaletv-mcp/query"</pre>
+          <pre class="code"><span class="lbl">② 受保护资源元数据（RFC 9728）</span>{ "resource": "https://bedrock-agentcore.us-east-1.amazonaws.com/runtimes/&lt;ARN&gt;/invocations?qualifier=DEFAULT",
+  "authorization_servers": ["https://cognito-idp.us-east-1.amazonaws.com/&lt;USER_POOL_ID&gt;"] }</pre>
+          <pre class="code"><span class="lbl">③ 授权服务器元数据（OIDC Discovery）</span>authorization_endpoint  https://whaletv-mcp-&lt;ACCOUNT_ID&gt;.auth.us-east-1.amazoncognito.com/oauth2/authorize
+token_endpoint          …/oauth2/token
+jwks_uri                https://cognito-idp.us-east-1.amazonaws.com/&lt;USER_POOL_ID&gt;/.well-known/jwks.json</pre>
+        </div>
+      </div>
+    </div>
+    <div class="ctrl" style="margin-top:16px"><button type="button" class="btn" id="kiro-replay">重新播放</button></div>
+  </div>
+
+  <div class="plate">
+    <h3>AgentCore 在请求进入容器前检查五项</h3>
+    <p class="note" style="margin-bottom:14px">选一种令牌，看它在哪一项被拦下。任何一项失败都返回 401，MCP Server 收不到请求。</p>
+    <div class="scen" id="scen" role="group" aria-label="令牌场景">
+      <button type="button" data-sc="ok" aria-pressed="true">合法令牌</button>
+      <button type="button" data-sc="forged">篡改过的令牌</button>
+      <button type="button" data-sc="expired">已过期的令牌</button>
+      <button type="button" data-sc="client">其他应用签发的令牌</button>
+      <button type="button" data-sc="scope">没申请 MCP 权限的令牌</button>
+      <button type="button" data-sc="group">已登录但不在 mcp-* 组</button>
+    </div>
+    <div class="gate5">
+      <ul class="checks" id="g5"></ul>
+      <div class="verdict" id="g5-v"><strong>等待校验</strong><span>选择上方的场景</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= DATABASE -->
+<section class="sec" id="database" data-sec>
+  <div class="sec-head">
+    <h2>数据库里有哪些账号，各能查什么</h2>
+    <p class="lede">数据库共 4 个账号。最终用户永远拿不到数据库密码，MCP Server 根据令牌里的组替用户选择账号。三个角色账号都只有 SELECT 权限。</p>
+  </div>
+  <div class="plate scroll">
+    <table class="t">
+      <thead><tr><th>MySQL 账号</th><th>用途</th><th>凭据位置（Secrets Manager）</th><th>谁会用</th><th>权限</th></tr></thead>
+      <tbody>
+        <tr><td><span class="k">dbadmin</span></td><td>集群主账号</td><td><span class="k">whaletv-mcp/db/master</span></td><td>仅部署时的初始化 Lambda</td><td>全部权限。MCP Server 的执行角色读不到这个密钥</td></tr>
+        <tr><td><span class="k">mcp_admin</span></td><td>管理员角色</td><td><span class="k">whaletv-mcp/db/admin</span></td><td>MCP Server，用户在 mcp-admin</td><td>全库 SELECT</td></tr>
+        <tr><td><span class="k">mcp_sales_analyst</span></td><td>销售分析角色</td><td><span class="k">whaletv-mcp/db/sales-analyst</span></td><td>MCP Server，用户在 mcp-sales-analyst</td><td>8 张表，其中 3 张限制列</td></tr>
+        <tr><td><span class="k">mcp_support</span></td><td>客服角色</td><td><span class="k">whaletv-mcp/db/support</span></td><td>MCP Server，用户在 mcp-support</td><td>7 张表，其中 3 张限制列</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="plate">
+    <h3>从一个人到一个数据库账号</h3>
+    <div class="mapchain" id="mapchain">
+      <div><small>Identity Center 用户</small><span data-m="user"></span></div>
+      <div><small>所在组</small><span data-m="group"></span></div>
+      <div><small>令牌 mcp_groups</small><span data-m="claim"></span></div>
+      <div><small>MCP 角色</small><span data-m="role"></span></div>
+      <div><small>Secrets Manager 密钥</small><span data-m="secret"></span></div>
+      <div><small>MySQL 账号</small><span data-m="db"></span></div>
+    </div>
+    <p class="note" style="margin:10px 0 0">一个人同时在多个组时，按 admin、sales_analyst、support 的顺序取最高者。</p>
+  </div>
+
+  <div class="plate">
+    <div class="mx-tabs" id="mx-tabs" role="group" aria-label="切换角色">
+      <button type="button" class="btn" data-who="admin">管理员</button>
+      <button type="button" class="btn" data-who="sales">销售分析</button>
+      <button type="button" class="btn" data-who="support">客服</button>
+      <span class="mx-sum" id="mx-sum"></span>
+    </div>
+    <div class="mx" id="mx"></div>
+    <div class="legend">
+      <span><i style="background:var(--paper)"></i>可见的列</span>
+      <span><i style="background:var(--ink);border-color:var(--ink)"></i>被隐藏的列</span>
+      <span><i style="background:var(--paper);border-color:#E9C9D0"></i>敏感列（PII、成本、薪资、流水号）</span>
+    </div>
+    <details style="margin-top:18px">
+      <summary>查看实际执行的 GRANT 语句（由 db/roles.yaml 生成）</summary>
+      <div><pre class="code"><!--__GRANTS__--></pre></div>
+    </details>
+    <details>
+      <summary>权限的唯一来源</summary>
+      <div><p><span class="k">db/roles.yaml</span> 定义每个角色能看的表和列。<span class="k">db/render.py</span> 从它同时生成两份产物：<span class="k">db/grants.sql</span>（部署时在 MySQL 执行）和 <span class="k">policy/data-policy.json</span>（写入 SSM，MCP Server 每 60 秒读取一次）。两道防线的定义因此不会出现不一致。</p></div>
+    </details>
+  </div>
+</section>
+
+<!-- ======================================================= DEFENSE -->
+<section class="sec" id="defense" data-sec>
+  <div class="sec-head">
+    <h2>应用层和数据库层各拦一次</h2>
+    <p class="lede">防线一是 MCP Server 里的 sql_guard：解析 SQL，检查每一张表和每一列。防线二是 MySQL 列级 GRANT。下面重现一次实测：把应用层策略故意放宽，数据库层依然拒绝。</p>
+  </div>
+  <div class="plate">
+    <div class="dfx">
+      <div>
+        <p class="note" style="margin-bottom:8px">销售分析 jing 执行：</p>
+        <label class="opt"><input type="radio" name="dq" value="cost" checked>查成本价<code>SELECT name, price, cost_price FROM products LIMIT 3</code></label>
+        <label class="opt"><input type="radio" name="dq" value="price">只查售价<code>SELECT name, price FROM products LIMIT 3</code></label>
+        <label class="switch"><input type="checkbox" id="dloose"><span>在 SSM 里放宽 sales_analyst 的策略，允许 <span class="k">cost_price</span></span></label>
+        <button type="button" class="btn pri" id="drun">执行查询</button>
+      </div>
+      <div>
+        <div class="svgx"><svg id="dsvg" viewBox="0 0 900 170" role="img" aria-label="查询依次经过防线一 sql_guard 和防线二 MySQL GRANT 的动画">
+          <line x1="80" y1="90" x2="830" y2="90" class="wire"/>
+          <g><rect style="fill:var(--sales-t);stroke:var(--sales)" x="10" y="62" width="120" height="56" rx="12"/><text style="fill:var(--ink)" x="70" y="88" text-anchor="middle" font-size="14" font-weight="500">jing</text><text style="fill:var(--ink-3)" x="70" y="106" text-anchor="middle" font-size="11.5">sales_analyst</text></g>
+          <g class="dgate" id="dg1"><rect x="330" y="30" width="16" height="120" rx="4"/><text x="338" y="18">防线一 sql_guard</text><text class="gs" x="338" y="168">SSM 策略</text></g>
+          <g class="dgate" id="dg2"><rect x="570" y="30" width="16" height="120" rx="4"/><text x="578" y="18">防线二 MySQL GRANT</text><text class="gs" x="578" y="168">mcp_sales_analyst</text></g>
+          <g><rect style="fill:var(--paper);stroke:var(--line-2)" x="770" y="62" width="120" height="56" rx="12"/><text style="fill:var(--ink)" x="830" y="95" text-anchor="middle" font-size="14" font-weight="500">查询结果</text></g>
+          <g class="pkt" id="dpkt" opacity="0" style="--role:var(--sales)"><circle class="halo" r="14" style="fill:var(--sales)"/><circle class="core" r="7" style="fill:var(--sales)"/></g>
+          <g id="dx" opacity="0"><line class="xmark" x1="-10" y1="-10" x2="10" y2="10"/><line class="xmark" x1="10" y1="-10" x2="-10" y2="10"/></g>
+        </svg></div>
+        <div class="dres" id="dres" aria-live="polite"><p class="note">选择查询和策略，然后点“执行查询”。</p></div>
+      </div>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="plate">
+      <h3>防线一检查什么</h3>
+      <ul style="margin:0;padding-left:1.1em;color:var(--ink-2);font-size:.95rem">
+        <li>只允许一条 SELECT，可以带 JOIN、子查询、CTE、UNION；拒绝写操作、多语句、<span class="k">INTO OUTFILE</span>、<span class="k">SLEEP</span></li>
+        <li>只允许 <span class="k">ecommerce_demo</span> 库，<span class="k">mysql.*</span> 和 <span class="k">information_schema</span> 一律拒绝</li>
+        <li>任何位置出现不可见的表或列都拒绝，来源不明的列也拒绝</li>
+        <li><span class="k">SELECT *</span> 改写成当前角色可见的列</li>
+        <li>没有 LIMIT 自动加 200，超过 1000 降到 1000；单次查询最长 15 秒，会话只读</li>
+      </ul>
+    </div>
+    <div class="plate">
+      <h3>为什么两道都要</h3>
+      <p style="color:var(--ink-2);margin:0 0 .8em">只有 GRANT：错误信息对大模型不友好，<span class="k">SELECT *</span> 会直接失败，列表也要另外过滤。</p>
+      <p style="color:var(--ink-2);margin:0">只有应用层：SQL 解析器可能被绕过，策略也可能被误改。两层定义来自同一份文件，任何一层出错都不会泄露数据。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= AUDIT -->
+<section class="sec" id="audit" data-sec>
+  <div class="sec-head">
+    <h2>每次调用都留下记录</h2>
+    <p class="lede">MCP Server 对每次工具调用在 CloudWatch Logs 写一行 JSON：谁、什么角色、查了哪些表、结果如何、在哪一层被拒。下面两行来自本次演示中客服 lijingfz 的真实记录。</p>
+  </div>
+  <div class="plate">
+    <div class="log">
+      <div class="ln"><span class="d ok">放行</span><div class="kv"><span><b>tool</b> run_query</span><span><b>username</b> IdentityCenter_lijingfz</span><span><b>groups</b> ["mcp-support"]</span><span><b>role</b> support</span><span><b>tables</b> ["addresses","orders","shipments"]</span><span><b>row_count</b> 1</span><span><b>latency_ms</b> 208.6</span></div></div>
+      <div class="ln"><span class="d no">拒绝</span><div class="kv"><span><b>tool</b> run_query</span><span><b>username</b> IdentityCenter_lijingfz</span><span><b>role</b> support</span><span><b>layer</b> policy</span><span><b>reason</b> Column 'total_amount' is not accessible …</span><span><b>latency_ms</b> 42.9</span></div></div>
+    </div>
+    <p class="note" style="margin:16px 0 8px"><span class="k">layer</span> 说明拒绝发生在哪一层：<span class="k">validation</span> 不是只读查询，<span class="k">policy</span> 应用层策略，<span class="k">mysql</span> 数据库 GRANT。CloudWatch Logs Insights 查询：</p>
+    <pre class="code">fields @timestamp, username, role, tool, decision, layer, reason, sql
+| filter type = "audit"
+| sort @timestamp desc</pre>
+  </div>
+</section>
+
+<!-- ======================================================= DEPLOY -->
+<section class="sec" id="deploy" data-sec>
+  <div class="sec-head">
+    <h2>从部署到删除</h2>
+    <p class="lede">代码里没有写死账户、区域和可用区，换一个 AWS 账户修改 .env 就能部署。没有 Identity Center 的账户可以用 cognito-local 模式，除 Quick 连接器外不需要手工步骤。</p>
+  </div>
+  <div class="plate">
+    <ol class="tl">
+      <li><div class="when"><b>一键部署</b><small>管理员，约 25 分钟</small></div><div><span class="cmd">make deploy</span>
+        <ul><li>预检凭证与工具；自动探测 Identity Center；x86 主机自动安装 arm64 构建支持</li>
+        <li>生成 83,268 行演示数据，从 roles.yaml 渲染 GRANT 与策略，跑 29 个 SQL 校验单元测试</li>
+        <li>CDK 部署 5 个栈：网络、数据库（含初始化 Lambda）、身份、MCP、注册表</li>
+        <li>在 Identity Center 创建 mcp-* 组并加入演示用户，生成全部待填参数</li></ul></div></li>
+      <li><div class="when"><b>打通 Identity Center</b><small>管理员，约 5 分钟</small></div><div>
+        <ul><li>创建客户托管 SAML 2.0 应用，填入 ACS URL 与 Audience</li>
+        <li>属性映射：Subject 映射到 <span class="k">${user:subject}</span>（persistent），email 映射到 <span class="k">${user:email}</span></li>
+        <li>把应用 ARN 写入 .env 后再次 <span class="k">make deploy</span>：推导元数据 URL，给 Cognito 加 SAML 身份提供方，把 mcp-* 组分配到应用</li></ul></div></li>
+      <li><div class="when"><b>分发到客户端</b><small>管理员</small></div><div>
+        <ul><li>Kiro 控制台：把 mcp-* 组加入 Kiro 配置档（席位），设置 MCP 注册表 URL</li>
+        <li>Quick 控制台：创建 MCP 连接器，认证选 User authentication，再执行 <span class="k">make share-quick</span> 按组共享</li></ul></div></li>
+      <li><div class="when"><b>最终用户使用</b><small>用户</small></div><div>
+        <ul><li>用 Identity Center 账号登录 Kiro，在 MCP 面板启用 whaletv-ecommerce-db</li>
+        <li>浏览器跳到 Identity Center 登录一次，之后直接用自然语言提问</li></ul></div></li>
+      <li><div class="when"><b>日常运维</b><small>管理员</small></div><div>
+        <ul><li>开通或收回角色：在 Identity Center 调整组成员，新令牌最多延迟 60 秒，旧令牌最长 1 小时失效</li>
+        <li>调整某角色能看的列：改 roles.yaml，<span class="k">make deploy</span> 同时更新策略和 GRANT</li>
+        <li>回归验证：<span class="k">make test-aws</span>，4 个测试用户 × 8 个用例，约 1 分钟</li></ul></div></li>
+      <li><div class="when"><b>一键删除</b><small>管理员，约 10 分钟</small></div><div><span class="cmd">make destroy</span>
+        <ul><li>删除 5 个栈（Aurora 不留快照），撤销 Quick 共享，删除 Identity Center 的 mcp-* 组</li>
+        <li>需要手工清理：Identity Center 的 SAML 应用、Kiro 控制台的注册表 URL、Quick 连接器</li></ul></div></li>
+    </ol>
+  </div>
+</section>
+
+<!-- ======================================================= DEMO -->
+<section class="sec" id="demo" data-sec>
+  <div class="sec-head">
+    <h2>现场演示怎么走</h2>
+    <p class="lede">建议 20 分钟，六幕。每次在 Kiro 里切换身份：<span class="k">/mcp</span> 选中服务器，Ctrl+R 登出，关闭所有无痕窗口，Ctrl+A 重新登录，在新的无痕窗口用目标用户登录。Cognito 和 Identity Center 各自保留会话，不清理会沿用上一个人。</p>
+  </div>
+  <div class="plate">
+    <div class="acts">
+      <div><div class="n"><i>1</i><b>讲架构</b><small>3 分钟</small></div><p>本页首屏和“三层”“旅程”两节。强调三层共用一套组。</p></div>
+      <div style="--c:var(--admin)"><div class="n"><i>2</i><b>管理员视角</b><small>4 分钟</small></div><p>以 lijing 登录。</p><div class="q">我是谁？我能看哪些表？</div><p>admin，12 张表，没有隐藏列。</p><div class="q">各部门平均薪资</div><p>成功。</p></div>
+      <div style="--c:var(--support)"><div class="n"><i>3</i><b>切换到客服</b><small>5 分钟</small></div><p>以 lijingfz 登录，同一个端点。</p><div class="q">订单 SO20250605000001 的收货人电话和运单号</div><p>成功：中通 ZT723316372737。</p><div class="q">这个订单优惠了多少钱</div><p>拒绝：total_amount 不可见。AI 也不会用可见列去推算。</p></div>
+      <div style="--c:var(--deny)"><div class="n"><i>4</i><b>无权限用户</b><small>2 分钟</small></div><p>jingamz 未分配到 SAML 应用，Identity Center 不签发断言（演示前请先走一遍）。再运行 <span class="k">make test-aws</span>：dave 持有令牌也被 AgentCore 返回 401（已实测）。</p></div>
+      <div style="--c:var(--sales)"><div class="n"><i>5</i><b>两道防线</b><small>3 分钟</small></div><p>在 SSM 放宽 sales_analyst 的策略，60 秒后查毛利，得到 MySQL 1143。审计日志里 layer 为 mysql。演示后恢复。</p></div>
+      <div><div class="n"><i>6</i><b>审计与收尾</b><small>3 分钟</small></div><p>Logs Insights 展示每次调用的用户、角色、表和决策。最后讲一键部署、一键删除和跨账户。</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================================================= VERIFY -->
+<section class="sec" id="verify" data-sec>
+  <div class="sec-head">
+    <h2>已经验证过的内容</h2>
+    <p class="lede">2026 年 12 月 7 日在 us-east-1 的实际部署中逐项测试。</p>
+  </div>
+  <div class="plate">
+    <ul class="vlist">
+      <li><i>✓</i><div>SQL 校验逻辑<small>29 个单元测试全部通过</small></div></li>
+      <li><i>✓</i><div>本地端到端<small>Docker MySQL + 伪造令牌，4 用户 × 8 用例</small></div></li>
+      <li><i>✓</i><div>云端端到端<small>make test-aws，Cognito 真实令牌，4 用户 × 8 用例</small></div></li>
+      <li><i>✓</i><div>L1 拒绝无组用户<small>dave 调用 AgentCore，返回 401 Authorization denied</small></div></li>
+      <li><i>✓</i><div>两道防线相互独立<small>放宽 SSM 策略后，MySQL 返回 1143</small></div></li>
+      <li><i>✓</i><div>Identity Center 联邦 + Kiro<small>lijing 登录，whoami 返回 admin，12 张表</small></div></li>
+      <li><i>✓</i><div>同一端点切换身份<small>lijingfz 登录，whoami 返回 support，7 张表</small></div></li>
+      <li><i>✓</i><div>列级控制<small>客服查运单号成功，查优惠金额被拒</small></div></li>
+      <li><i>✓</i><div>OAuth 自动发现<small>401 带 resource_metadata 与 scope，元数据指向 Cognito</small></div></li>
+      <li><i>✓</i><div>一键部署与删除<small>make deploy、make destroy 各完整执行，无残留</small></div></li>
+      <li class="wait"><i>…</i><div>AWS Quick 接入<small>参数已生成，待演示</small></div></li>
+      <li class="wait"><i>…</i><div>jingamz 在 Identity Center 被拒<small>应用已设置需要分配，演示前请实测</small></div></li>
+    </ul>
+  </div>
+</section>
+
+<!-- ======================================================= FAQ -->
+<section class="sec" id="faq" data-sec>
+  <div class="sec-head">
+    <h2>实施经验与常见问题</h2>
+  </div>
+  <div class="grid2">
+    <div class="plate">
+      <h3>实施中遇到的问题</h3>
+      <details><summary>AgentCore Runtime 创建失败：子网的可用区不受支持</summary><div>AgentCore VPC 模式只支持特定的可用区 ID（us-east-1 为 use1-az1、az2、az4），而可用区名称与 ID 的对应关系每个账户都不同。现在按可用区 ID 自动选择子网，也可以用 AGENTCORE_AZS 手工指定。</div></details>
+      <details><summary>Identity Center 登录报 “Bad input”</summary><div>Subject 映射写成了 <span class="k">${user:subjectId}</span>，正确写法是 <span class="k">${user:subject}</span>。</div></details>
+      <details><summary>浏览器登录成功，Kiro 却显示 failed</summary><div>联邦用户的访问令牌里没有 cognito:groups，AgentCore 返回 401。改为由 Pre Token Lambda 写自定义 claim mcp_groups，授权规则和 MCP Server 同步改读该 claim。</div></details>
+      <details><summary>Kiro 登录后一直等待</summary><div>Kiro CLI 跑在 EC2 上，浏览器在笔记本上，OAuth 回调落到了笔记本的 localhost。在笔记本上执行 <span class="k">ssh -N -L 7778:localhost:7778 …</span> 做端口转发即可。本机运行 Kiro IDE 没有这个问题。</div></details>
+      <details><summary>切换用户后还是上一个人</summary><div>Cognito 和 Identity Center 都有会话 cookie。登出后关闭所有无痕窗口，再新开一个。</div></details>
+      <details><summary>启用注册表后，其他 MCP 服务器被忽略</summary><div>注册表生效后是唯一允许的来源。需要的服务器也要加进注册表。</div></details>
+      <details><summary>执行角色缺权限、SSM 参数超长</summary><div>执行角色补齐 logs:PutResourcePolicy；策略 JSON 约 8 KB，改用 SSM Advanced 层并压缩存储。</div></details>
+    </div>
+    <div class="plate">
+      <h3>客户常见问题</h3>
+      <details><summary>为什么不给每个用户一个数据库账号？</summary><div>用户多时无法维护，还要把数据库凭据发给个人。按角色建账号、由 MCP 代为选择，凭据只在 Secrets Manager 里，用户接触不到。</div></details>
+      <details><summary>用户被移出组后多久失效？</summary><div>新签发的令牌最多延迟 60 秒；已签发的访问令牌最长 1 小时。需要更快收回，可以缩短访问令牌有效期，或在 Cognito 中撤销该用户的刷新令牌。</div></details>
+      <details><summary>能做行级权限吗？</summary><div>可以按同样思路扩展：令牌里带上区域等属性，sql_guard 对相关表自动追加 WHERE 条件，数据库层用视图配合。本 Demo 没有实现。</div></details>
+      <details><summary>能让 AI 写数据吗？</summary><div>现在三个角色账号都只有 SELECT，SQL 校验也只放行 SELECT。需要写操作时，建议做成参数化的专用工具（例如“创建工单”），而不是放开任意 SQL。</div></details>
+      <details><summary>Kiro 能按人隐藏 MCP 吗？</summary><div>Kiro 注册表按配置档生效，粒度是团队或账户。按人的控制由 L1 保证：看得到但不在授权组的人连不上。Quick 可以按人或组隐藏连接器。</div></details>
+      <details><summary>Quick 连接器为什么不能用 Service authentication？</summary><div>那是 client_credentials 流程，所有 Quick 用户共用一个服务身份，令牌里没有个人和组，L2 无法区分角色。必须选 User authentication (OAuth)。</div></details>
+      <details><summary>换一个 AWS 账户要改代码吗？</summary><div>不用。修改 .env 后 make deploy；没有 Identity Center 时用 cognito-local 模式。</div></details>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <span>WhaleTV 数据库 MCP 权限控制 Demo，us-east-1，2026 年 12 月。文中 &lt;ACCOUNT_ID&gt;、&lt;USER_POOL_ID&gt;、&lt;ARN&gt; 为占位符，邮箱均为示例地址。</span>
+  <span>键盘：← → 切换章节，1 到 4 切换身份</span>
+</footer>
+
+<style>
+.mx-tabs .btn[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+#jr-tok dd[data-k="mcp_groups"].set{color:var(--role);font-weight:600}
+.b64-note{display:block;width:100%;font-size:.82rem;color:var(--ink-3);min-height:1.5em}
+.end-t.small{font-size:11.5px;fill:var(--deny)}
+.ghost{fill:none;stroke-width:1.6;stroke-dasharray:3 3}
+</style>
+
+<script>
+(() => {
+'use strict';
+const POLICY = /*__POLICY__*/null;
+const CUSTOMERS = /*__CUSTOMERS__*/null;
+const PRODUCTS = /*__PRODUCTS__*/null;
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const NARROW = matchMedia('(max-width: 760px)');
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const SVGNS = 'http://www.w3.org/2000/svg';
+
+/* ------------------------------------------------------------------ personas */
+const P = {
+  admin:   { key: 'admin',   user: 'lijing',   label: '管理员',   role: 'admin',         group: 'mcp-admin',         email: 'lijing@example.com', db: 'mcp_admin',         secret: 'whaletv-mcp/db/admin' },
+  sales:   { key: 'sales',   user: 'jing',     label: '销售分析', role: 'sales_analyst', group: 'mcp-sales-analyst', email: 'jing@example.com',   db: 'mcp_sales_analyst', secret: 'whaletv-mcp/db/sales-analyst' },
+  support: { key: 'support', user: 'lijingfz', label: '客服',     role: 'support',       group: 'mcp-support',       email: 'lijingfz@example.com', db: 'mcp_support',       secret: 'whaletv-mcp/db/support' },
+  none:    { key: 'none',    user: 'jingamz',  label: '未授权',   role: null,            group: null,                email: 'jingamz@example.com', db: null,                secret: null },
+};
+const COLOR = { admin: 'var(--admin)', sales: 'var(--sales)', support: 'var(--support)', none: 'var(--deny)' };
+const ALL = POLICY.all_tables;
+const TOTAL_COLS = Object.values(ALL).reduce((a, c) => a + c.length, 0);
+const TOTAL_TABLES = Object.keys(ALL).length;
+const rolePol = k => (P[k].role ? POLICY.roles[P[k].role] : null);
+const stats = k => {
+  const rp = rolePol(k);
+  if (!rp) return { t: 0, c: 0 };
+  return { t: Object.keys(rp.tables).length, c: Object.values(rp.tables).reduce((a, c) => a + c.length, 0) };
+};
+
+/* ------------------------------------------------------------------ timing */
+class Cancel extends Error {}
+const ease = t => (t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+function wait(ms, sig, motion = true) {
+  return new Promise((res, rej) => {
+    if (sig && sig.aborted) return rej(new Cancel());
+    const t = setTimeout(res, motion && REDUCED ? 0 : ms);
+    if (sig) sig.addEventListener('abort', () => { clearTimeout(t); rej(new Cancel()); }, { once: true });
+  });
+}
+function tween(ms, fn, sig) {
+  return new Promise((res, rej) => {
+    if (sig && sig.aborted) return rej(new Cancel());
+    if (REDUCED || ms <= 0) { fn(1); return res(); }
+    const t0 = performance.now();
+    let id;
+    const onAbort = () => { cancelAnimationFrame(id); rej(new Cancel()); };
+    if (sig) sig.addEventListener('abort', onAbort, { once: true });
+    const f = now => {
+      const p = Math.min(1, (now - t0) / ms);
+      fn(ease(p));
+      if (p < 1) id = requestAnimationFrame(f);
+      else { if (sig) sig.removeEventListener('abort', onAbort); res(); }
+    };
+    id = requestAnimationFrame(f);
+  });
+}
+const swallow = e => { if (!(e instanceof Cancel)) throw e; };
+function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+
+/* ------------------------------------------------------------------ generic step player */
+class Player {
+  constructor(o) { Object.assign(this, o); this.i = -1; this.playing = false; this.ac = null; this.steps = [];
+    this.playBtn.addEventListener('click', () => this.play());
+    this.prevBtn.addEventListener('click', () => this.prev());
+    this.nextBtn.addEventListener('click', () => this.next());
+    this.resetBtn.addEventListener('click', () => this.reset());
+  }
+  setSteps(steps) {
+    const was = this.playing;
+    this.stopAll(); this.steps = steps; this.buildDots(); this.goto(-1);
+    if (was) this.play();
+  }
+  abort() { if (this.ac) this.ac.abort(); this.ac = null; }
+  stopAll() { this.playing = false; this.abort(); this.updBtn(); }
+  stateAt(i) {
+    const S = this.init();
+    for (let j = 0; j <= i; j++) { const st = this.steps[j]; if (st.apply) st.apply(S); S.nodes = st.nodes || []; }
+    return S;
+  }
+  goto(i) {
+    this.abort(); this.i = i; this.S = this.stateAt(i);
+    if (this.onGoto) this.onGoto();
+    this.render(this.S); this.caption(i); this.updDots();
+  }
+  async runStep(i) {
+    this.abort();
+    const ac = new AbortController(); this.ac = ac;
+    this.i = i; this.S = this.stateAt(i - 1);
+    const st = this.steps[i]; this.S.nodes = st.nodes || [];
+    if (this.onGoto) this.onGoto();
+    this.render(this.S); this.caption(i); this.updDots();
+    try { if (st.anim) await st.anim(ac.signal, this.S); } catch (e) { swallow(e); return false; }
+    if (ac.signal.aborted) return false;
+    if (st.apply) st.apply(this.S);
+    this.S.nodes = st.nodes || [];
+    this.render(this.S);
+    return true;
+  }
+  async play() {
+    if (this.playing) { this.pause(); return; }
+    this.playing = true; this.started = true; this.updBtn();
+    const start = this.i >= this.steps.length - 1 ? 0 : this.i + 1;
+    for (let i = start; i < this.steps.length; i++) {
+      const ok = await this.runStep(i);
+      if (!ok || !this.playing) return;
+      if (i < this.steps.length - 1) {
+        const ac = this.ac;
+        try { await wait(this.dwell(i), ac && ac.signal, false); } catch (e) { swallow(e); return; }
+        if (!this.playing) return;
+      }
+    }
+    this.playing = false; this.updBtn();
+  }
+  pause() { this.playing = false; this.updBtn(); this.goto(this.i); }
+  next() { this.stopAll(); if (this.i < this.steps.length - 1) this.runStep(this.i + 1); }
+  prev() { this.stopAll(); this.goto(Math.max(-1, this.i - 1)); }
+  reset() { this.stopAll(); this.goto(-1); }
+  dwell(i) { const s = this.steps[i]; return Math.min(6500, 1500 + ((s.title || '') + (s.text || '')).length * 34); }
+  caption(i) {
+    const s = i < 0 ? this.intro : this.steps[i];
+    this.titleEl.textContent = s.title; this.textEl.textContent = s.text;
+    if (this.phEl) this.phEl.textContent = s.phase || '';
+  }
+  buildDots() {
+    this.dotsEl.innerHTML = '';
+    this.steps.forEach((s, j) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = j + 1; b.title = s.title; b.setAttribute('aria-label', `第 ${j + 1} 步：${s.title}`);
+      b.addEventListener('click', () => { this.stopAll(); this.goto(j); });
+      this.dotsEl.appendChild(b);
+    });
+  }
+  updDots() { [...this.dotsEl.children].forEach((b, j) => { b.classList.toggle('done', j < this.i); b.classList.toggle('cur', j === this.i); }); }
+  updBtn() { this.playBtn.textContent = this.playing ? '暂停' : (this.i >= this.steps.length - 1 && this.started ? '重新播放' : '播放'); }
+}
+
+/* ------------------------------------------------------------------ persona state */
+let who = 'admin';
+const subs = [];
+function setWho(k, opts = {}) {
+  if (!P[k]) return;
+  who = k;
+  document.body.dataset.who = k;
+  $$('button[data-who]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.who === k)));
+  subs.forEach(f => f(k, opts));
+  if (!opts.auto) stopHeroAuto();
+}
+document.addEventListener('click', e => { const b = e.target.closest('button[data-who]'); if (b) setWho(b.dataset.who); });
+
+/* ------------------------------------------------------------------ hero */
+const GLOSS = { customer_id: '编号', full_name: '姓名', email: '邮箱', phone: '电话', gender: '性别', birth_date: '生日', province: '省份', city: '城市', vip_level: '会员等级', created_at: '注册日期' };
+const CCOLS = ALL.customers;
+const fmt = (c, v) => (c === 'gender' ? (v === 'F' ? '女' : '男') : v);
+(function buildHero() {
+  let h = '<thead><tr>' + CCOLS.map(c => `<th data-c="${c}" scope="col"><span class="cn">${GLOSS[c] || c}</span><span class="en">${c}</span></th>`).join('') + '</tr></thead><tbody>';
+  CUSTOMERS.forEach(r => { h += '<tr>' + CCOLS.map(c => `<td data-c="${c}"><span class="val">${fmt(c, r[c])}</span><i class="ink"></i></td>`).join('') + '</tr>'; });
+  $('#hero-tbl').innerHTML = h + '</tbody>';
+})();
+function heroCaption(k) {
+  const s = stats(k);
+  return {
+    admin: `管理员：10 列全部可见。整个库 ${s.t} 张表、${s.c} 列都能查。`,
+    sales: `销售分析：看得到省份、城市和会员等级，看不到姓名、邮箱、电话和生日。整个库可见 ${s.t} 张表、${s.c} 列。`,
+    support: `客服：看得到姓名和联系方式，看不到性别、生日、地域和注册日期。整个库可见 ${s.t} 张表、${s.c} 列。`,
+    none: 'jingamz 不在任何 mcp-* 组：拿不到可用的令牌，连 MCP 都连不上，更看不到数据。',
+  }[k];
+}
+function renderHero(k) {
+  const rp = rolePol(k);
+  const vis = new Set(rp && rp.tables.customers ? rp.tables.customers : []);
+  $$('#hero-tbl th').forEach(th => th.classList.toggle('off', !vis.has(th.dataset.c)));
+  $$('#hero-tbl tbody tr').forEach((tr, ri) => [...tr.children].forEach((td, ci) => {
+    const off = !vis.has(td.dataset.c);
+    td.style.setProperty('--d', `${ri * 55 + ci * 24}ms`);
+    td.classList.toggle('off', off);
+    td.querySelector('.val').setAttribute('aria-hidden', off ? 'true' : 'false');
+  }));
+  $('#hero-wrap').classList.toggle('denied', k === 'none');
+  const cols = rp && rp.tables.customers;
+  $('#hero-sql').innerHTML = '<b>SELECT * FROM customers LIMIT 5</b>' +
+    (cols ? `<span class="rw">实际执行：SELECT ${cols.join(', ')} FROM customers LIMIT 5</span>` : '<span class="rw">没有执行：请求在 AgentCore 被拒绝</span>');
+  $('#hero-cap').textContent = heroCaption(k);
+  const p = P[k], s = stats(k);
+  $('#pass-user').textContent = p.user;
+  $('#pass-email').textContent = p.email;
+  const st = $('#pass-stamp');
+  st.textContent = p.group ? `mcp_groups ["${p.group}"]` : 'mcp_groups []';
+  retrigger(st, 'go');
+  $('#pass-role').textContent = p.role || '无';
+  $('#pass-db').textContent = p.db || '不会用到';
+  $('#pass-tables').textContent = `${s.t} / ${TOTAL_TABLES}`;
+  $('#pass-cols').textContent = `${s.c} / ${TOTAL_COLS}`;
+}
+subs.push(renderHero);
+
+let heroTimer = null;
+function startHeroAuto() {
+  if (REDUCED) return;
+  const seq = ['sales', 'support', 'none', 'admin'];
+  let i = 0;
+  $('#hero-auto').hidden = false;
+  const step = () => {
+    if (i >= seq.length) { stopHeroAuto(); return; }
+    setWho(seq[i++], { auto: true });
+    heroTimer = setTimeout(step, 3200);
+  };
+  heroTimer = setTimeout(step, 2800);
+}
+function stopHeroAuto() { clearTimeout(heroTimer); heroTimer = null; $('#hero-auto').hidden = true; }
+$('#hero-stop').addEventListener('click', stopHeroAuto);
+
+/* ------------------------------------------------------------------ layers */
+const LAY = (() => {
+  const svg = $('#lay');
+  const gates = [
+    { x: 350, t: 'L0 可见性', s: 'Kiro 注册表、Quick 共享' },
+    { x: 590, t: 'L1 连接', s: 'Identity Center 分配、AgentCore 校验' },
+    { x: 830, t: 'L2 数据', s: 'sql_guard、MySQL GRANT' },
+  ];
+  const lanes = [{ k: 'admin', y: 112 }, { k: 'sales', y: 166 }, { k: 'support', y: 220 }, { k: 'none', y: 274 }];
+  let h = '';
+  gates.forEach(g => { h += `<rect class="gate-r" x="${g.x - 7}" y="80" width="14" height="222" rx="5"/><text class="gate-t" x="${g.x}" y="36">${g.t}</text><text class="gate-s" x="${g.x}" y="57">${g.s}</text>`; });
+  lanes.forEach(l => {
+    const p = P[l.k];
+    h += `<text class="lane-t" x="12" y="${l.y - 1}">${p.user}</text><text class="lane-s" x="12" y="${l.y + 16}">${p.label}</text>` +
+      `<line class="lane-line" x1="150" y1="${l.y}" x2="975" y2="${l.y}"/>` +
+      `<circle class="ldot" data-k="${l.k}" cx="160" cy="${l.y}" r="9" style="fill:${COLOR[l.k]}"/>` +
+      `<text class="end-t" data-end="${l.k}" x="878" y="${l.y + 5}" opacity="0"></text>`;
+  });
+  h += '<g id="lx1" opacity="0"><line class="xmark" x1="-9" y1="-9" x2="9" y2="9"/><line class="xmark" x1="9" y1="-9" x2="-9" y2="9"/></g>';
+  h += '<g id="lx2" opacity="0"><line class="xmark" x1="-9" y1="-9" x2="9" y2="9"/><line class="xmark" x1="9" y1="-9" x2="-9" y2="9"/></g>';
+  h += '<circle id="lghost" class="ghost" r="8" opacity="0" style="stroke:var(--deny)"/>';
+  h += '<text class="end-t small" id="lnote1" opacity="0"></text><text class="end-t small" id="lnote2" opacity="0"></text>';
+  svg.innerHTML = h;
+  const dot = k => svg.querySelector(`.ldot[data-k="${k}"]`);
+  const end = k => svg.querySelector(`[data-end="${k}"]`);
+  const lane = k => lanes.find(l => l.k === k);
+  const END = { admin: `全部 ${TOTAL_COLS} 列`, sales: `${stats('sales').c} / ${TOTAL_COLS} 列`, support: `${stats('support').c} / ${TOTAL_COLS} 列` };
+  function reset() {
+    lanes.forEach(l => { const d = dot(l.k); d.setAttribute('cx', 160); d.setAttribute('r', 9); end(l.k).setAttribute('opacity', 0); });
+    ['lx1', 'lx2', 'lghost', 'lnote1', 'lnote2'].forEach(id => $('#' + id).setAttribute('opacity', 0));
+  }
+  function finalState() {
+    reset();
+    ['admin', 'sales', 'support'].forEach(k => { const d = dot(k); d.setAttribute('cx', 868); if (k !== 'admin') d.setAttribute('r', 6); const e = end(k); e.textContent = END[k]; e.setAttribute('x', 884); e.setAttribute('opacity', 1); });
+    const y = lane('none').y;
+    dot('none').setAttribute('cx', 330);
+    $('#lx1').setAttribute('transform', `translate(350,${y})`); $('#lx1').setAttribute('opacity', 1);
+    $('#lx2').setAttribute('transform', `translate(590,${y})`); $('#lx2').setAttribute('opacity', 1);
+    const g = $('#lghost'); g.setAttribute('cx', 572); g.setAttribute('cy', y); g.setAttribute('opacity', 1);
+    note('lnote1', 368, y + 24, '看不到这个 MCP'); note('lnote2', 608, y + 24, '手工配置也连不上');
+  }
+  function note(id, x, y, t) { const n = $('#' + id); n.setAttribute('x', x); n.setAttribute('y', y); n.textContent = t; n.setAttribute('opacity', 1); }
+  const move = (el, a, b, ms, sig) => tween(ms, e => el.setAttribute('cx', a + (b - a) * e), sig);
+  async function laneRun(k, i, sig) {
+    const d = dot(k), y = lane(k).y;
+    await wait(i * 260, sig);
+    if (k === 'none') {
+      await move(d, 160, 330, 1000, sig);
+      $('#lx1').setAttribute('transform', `translate(350,${y})`); $('#lx1').setAttribute('opacity', 1);
+      note('lnote1', 368, y + 24, '看不到这个 MCP');
+      await wait(700, sig);
+      const g = $('#lghost'); g.setAttribute('cy', y); g.setAttribute('opacity', 1);
+      await move(g, 362, 572, 900, sig);
+      $('#lx2').setAttribute('transform', `translate(590,${y})`); $('#lx2').setAttribute('opacity', 1);
+      note('lnote2', 608, y + 24, '手工配置也连不上');
+      return;
+    }
+    await move(d, 160, 812, 1700, sig);
+    if (k !== 'admin') await tween(380, e => d.setAttribute('r', 9 - 3 * e), sig);
+    await move(d, 812, 868, 420, sig);
+    const e = end(k); e.textContent = END[k]; e.setAttribute('x', 884); e.setAttribute('opacity', 1);
+  }
+  let ac = null;
+  async function play() {
+    if (ac) ac.abort();
+    ac = new AbortController(); const sig = ac.signal;
+    if (REDUCED) { finalState(); return; }
+    reset();
+    try { await Promise.all(lanes.map((l, i) => laneRun(l.k, i, sig))); } catch (e) { swallow(e); }
+  }
+  $('#lay-replay').addEventListener('click', play);
+  finalState();
+  return { play, reset };
+})();
+
+/* ------------------------------------------------------------------ journey */
+const CHECKS = [
+  { t: '签名', s: '用 Cognito JWKS 公钥验证，防止伪造' },
+  { t: 'issuer 与过期时间', s: '只认本用户池签发、未过期的令牌' },
+  { t: 'client_id', s: '只认 kiro-client 和 quick-client' },
+  { t: 'scope', s: '必须包含 whaletv-mcp/query' },
+  { t: 'mcp_groups', s: '必须包含任一 mcp-* 组' },
+];
+const checksHTML = () => CHECKS.map(c => `<li><i aria-hidden="true"></i><span>${c.t}<small>${c.s}</small></span></li>`).join('');
+$('#jr-checks').innerHTML = checksHTML();
+
+const JR = (() => {
+  const pkt = $('#jr-pkt'), lab = $('#jr-label'), X = $('#jr-x');
+  const NODES = ['client', 'cognito', 'idc', 'lambda', 'authz', 'mcp', 'ssm', 'sm', 'db'];
+  const pathEl = id => document.getElementById(id);
+  const ptAt = (id, t) => { const p = pathEl(id); return p.getPointAtLength(p.getTotalLength() * t); };
+  const CENTER = { idc: { x: 930, y: 62 }, authz: { x: 540, y: 346 } };
+  function setPkt(pt) { pkt.setAttribute('transform', `translate(${pt.x},${pt.y})`); pkt.setAttribute('opacity', 1); }
+  function showLabel(id, text, off = {}) {
+    const mid = ptAt(id, off.t == null ? .5 : off.t);
+    const tx = lab.querySelector('text'), rc = lab.querySelector('rect');
+    tx.textContent = text;
+    const w = tx.getComputedTextLength() + 18;
+    rc.setAttribute('width', w);
+    tx.setAttribute('x', 9);
+    lab.setAttribute('transform', `translate(${mid.x - w / 2 + (off.dx || 0)},${mid.y - 38 + (off.dy || 0)})`);
+    lab.setAttribute('opacity', 1);
+  }
+  const hideLabel = () => lab.setAttribute('opacity', 0);
+  async function travel(id, dir, ms, sig, label, off) {
+    const p = pathEl(id);
+    p.classList.add('live');
+    if (label) showLabel(id, label, off);
+    try { await tween(ms, e => setPkt(ptAt(id, dir > 0 ? e : 1 - e)), sig); }
+    finally { p.classList.remove('live'); p.classList.add('used'); }
+  }
+  const init = () => ({ tok: { iss: null, client_id: null, scope: null, username: null, email: null, mcp_groups: null, exp: null }, checks: [0, 0, 0, 0, 0], role: null, nodes: [], bad: [], used: [], pkt: null, pktBad: false, x: null });
+  function render(S) {
+    $$('#jr-tok dd').forEach(dd => {
+      const k = dd.dataset.k, v = S.tok[k];
+      const txt = v == null ? (k === 'iss' ? '尚未签发' : '—') : v;
+      if (dd.textContent !== txt) { dd.textContent = txt; if (v != null) retrigger(dd, 'fresh'); }
+      dd.classList.toggle('set', v != null);
+      if (k === 'mcp_groups') dd.style.color = v === '[]' ? 'var(--deny)' : '';
+    });
+    $$('#jr-checks li').forEach((li, i) => { li.className = ['', 'ok', 'no', 'skip'][S.checks[i]]; });
+    $('#jr-mcprole').textContent = S.role ? `角色：${S.role}` : '角色：尚未识别';
+    NODES.forEach(n => { const g = $('#n-' + n); g.classList.toggle('on', S.nodes.includes(n) && !S.bad.includes(n)); g.classList.toggle('bad', S.bad.includes(n)); });
+    $$('#jr .wire').forEach(p => { p.classList.remove('live'); p.classList.toggle('used', S.used.includes(p.id)); });
+    pkt.classList.toggle('bad', !!S.pktBad);
+    if (S.pkt) setPkt(ptAt(S.pkt.path, S.pkt.t)); else pkt.setAttribute('opacity', 0);
+    if (S.x) { X.setAttribute('transform', `translate(${S.x.x},${S.x.y})`); X.setAttribute('opacity', 1); } else X.setAttribute('opacity', 0);
+  }
+  const use = (S, ...ids) => ids.forEach(id => { if (!S.used.includes(id)) S.used.push(id); });
+  async function tick(S, sig, failAt = -1) {
+    for (let j = 0; j < 5; j++) {
+      await wait(360, sig);
+      if (j === failAt) { S.checks[j] = 2; for (let r = j + 1; r < 5; r++) S.checks[r] = 3; render(S); return; }
+      S.checks[j] = 1; render(S);
+    }
+  }
+  function tokFor(p) {
+    return { iss: 'cognito-idp…/<USER_POOL_ID>', client_id: 'kiro-client', scope: 'whaletv-mcp/query', username: `IdentityCenter_${p.user}`, email: p.email, mcp_groups: `["${p.group}"]`, exp: '签发后 1 小时' };
+  }
+  function steps(k) {
+    const p = P[k], s = stats(k);
+    const common = [
+      { title: '客户端先不带令牌访问 MCP 端点', text: 'Kiro 或 Quick 向 AgentCore Runtime 的 MCP 地址发送 initialize。这时还没有令牌。', nodes: ['client', 'authz'],
+        anim: (sig, S) => travel('p1', 1, 1100, sig, 'initialize（无令牌）', { dy: -6 }),
+        apply: S => { S.pkt = { path: 'p1', t: 1 }; use(S, 'p1'); } },
+      { title: 'AgentCore 返回 401，指明去哪里认证', text: '响应头 WWW-Authenticate 给出受保护资源元数据地址和所需的 scope whaletv-mcp/query。元数据写明授权服务器是 Cognito 用户池。', nodes: ['client', 'authz'],
+        anim: (sig, S) => travel('p1', -1, 1100, sig, '401 + resource_metadata', { dy: -6 }),
+        apply: S => { S.pkt = { path: 'p1', t: 0 }; } },
+      { title: '客户端打开浏览器，向 Cognito 申请授权', text: 'Kiro 生成 PKCE 校验码，在本机 7778 端口等待回调，然后打开 Cognito 授权页。kiro-client 只允许 Identity Center 登录，所以 Cognito 直接转去 SAML。', nodes: ['client', 'cognito'],
+        anim: (sig, S) => travel('p2', 1, 1300, sig, '/oauth2/authorize + PKCE', { dx: -40, dy: 6 }),
+        apply: S => { S.pkt = { path: 'p2', t: 1 }; use(S, 'p2'); } },
+      { title: 'Cognito 向 Identity Center 发起 SAML 登录', text: '请求里的 Issuer 是 urn:amazon:cognito:sp:<USER_POOL_ID>。Identity Center 据此找到 SAML 应用 whaletv-mcp-cognito。', nodes: ['cognito', 'idc'],
+        anim: (sig, S) => travel('p3', 1, 1100, sig, 'SAML AuthnRequest', { dy: -4 }),
+        apply: S => { S.pkt = { path: 'p3', t: 1 }; use(S, 'p3'); } },
+    ];
+    if (k === 'none') {
+      return common.concat([
+        { title: 'Identity Center 不为未分配的用户签发断言', text: 'jingamz 不在任何 mcp-* 组，没有被分配到 whaletv-mcp-cognito 应用。Identity Center 不生成 SAML 断言，Cognito 也就不会签发令牌。', nodes: [],
+          anim: async (sig, S) => { S.bad = ['idc']; render(S); await wait(500, sig); S.x = CENTER.idc; render(S); },
+          apply: S => { S.bad = ['idc']; S.x = CENTER.idc; S.pkt = { path: 'p3', t: 1 }; S.pktBad = true; } },
+        { title: '第二道门：拿到令牌也进不去', text: '测试用户 dave 能用账号密码直接从 Cognito 拿到令牌，但令牌里没有任何 mcp-* 组。AgentCore 校验 mcp_groups 失败，返回 401，请求没有到达 MCP Server。这一步已实测。', nodes: ['client', 'authz'],
+          anim: async (sig, S) => {
+            S.bad = []; S.x = null; S.pktBad = false;
+            S.tok = { iss: 'cognito-idp…/<USER_POOL_ID>', client_id: 'kiro-client', scope: 'whaletv-mcp/query', username: 'dave', email: 'dave@example.com', mcp_groups: '[]', exp: '签发后 1 小时' };
+            S.pkt = { path: 'p1', t: 0 }; render(S);
+            await wait(500, sig);
+            await travel('p1', 1, 1100, sig, 'Bearer JWT（dave）', { dy: -6 });
+            await tick(S, sig, 4);
+            S.bad = ['authz']; S.pktBad = true; render(S);
+            await travel('p1', -1, 900, sig, '401 Authorization denied', { dy: -6 });
+          },
+          apply: S => {
+            S.tok = { iss: 'cognito-idp…/<USER_POOL_ID>', client_id: 'kiro-client', scope: 'whaletv-mcp/query', username: 'dave', email: 'dave@example.com', mcp_groups: '[]', exp: '签发后 1 小时' };
+            S.checks = [1, 1, 1, 1, 2]; S.bad = ['authz']; S.pktBad = true; S.x = CENTER.authz; S.pkt = { path: 'p1', t: 0 };
+          } },
+      ]);
+    }
+    const T = tokFor(p);
+    return common.concat([
+      { title: `${p.user} 在 Identity Center 登录，拿到签名断言`, text: `${p.user} 所在的 ${p.group} 组已分配到应用。Identity Center 按属性映射生成断言并签名，发回 Cognito 的 ACS 地址。断言里只有 NameID 和 email，没有组。`, nodes: ['idc', 'cognito'],
+        anim: async (sig, S) => { await wait(600, sig); await travel('p4', 1, 1100, sig, '签名断言：NameID + email', { dy: 46 }); },
+        apply: S => { S.pkt = { path: 'p4', t: 1 }; use(S, 'p4'); } },
+      { title: 'Cognito 验签后调用 Pre Token Lambda', text: `Cognito 用 Identity Center 元数据里的证书验签，建立联邦用户 IdentityCenter_${p.user}，签发令牌前触发 Lambda。`, nodes: ['cognito', 'lambda'],
+        anim: async (sig, S) => { S.tok.username = T.username; S.tok.email = T.email; render(S); await travel('p5', 1, 1100, sig, 'Pre Token 事件', { dy: 58 }); },
+        apply: S => { S.tok.username = T.username; S.tok.email = T.email; S.pkt = { path: 'p5', t: 1 }; use(S, 'p5'); } },
+      { title: 'Lambda 去 Identity Store 查这个人的组', text: `取出 mcp- 开头的组 ${p.group}，写进访问令牌的自定义 claim mcp_groups。结果缓存 60 秒，组有变化最多延迟 60 秒生效。`, nodes: ['lambda', 'idc'],
+        anim: async (sig, S) => { await travel('p6', 1, 700, sig, '按 email 查组', { dx: 70, dy: 30 }); await travel('p6', -1, 700, sig); S.tok.mcp_groups = T.mcp_groups; render(S); },
+        apply: S => { S.tok.mcp_groups = T.mcp_groups; S.pkt = { path: 'p6', t: 0 }; use(S, 'p6'); } },
+      { title: 'Cognito 签发访问令牌，经浏览器回调交给客户端', text: '浏览器跳回 localhost:7778，客户端用授权码和 PKCE 校验码换取令牌：访问令牌 1 小时，刷新令牌 7 天。', nodes: ['cognito', 'client'],
+        anim: async (sig, S) => { await travel('p5', -1, 600, sig); Object.assign(S.tok, { iss: T.iss, client_id: T.client_id, scope: T.scope, exp: T.exp }); render(S); await travel('p2', -1, 1200, sig, 'access token', { dx: -40, dy: 6 }); },
+        apply: S => { Object.assign(S.tok, { iss: T.iss, client_id: T.client_id, scope: T.scope, exp: T.exp }); S.pkt = { path: 'p2', t: 0 }; } },
+      { title: '客户端带令牌调用工具，AgentCore 逐项校验', text: '签名、issuer 与过期时间、client_id、scope、mcp_groups 五项全部通过才放行。任何一项失败都返回 401，请求进不了容器。', nodes: ['client', 'authz'],
+        anim: async (sig, S) => { await travel('p1', 1, 1000, sig, 'Bearer JWT', { dy: -6 }); await tick(S, sig); },
+        apply: S => { S.checks = [1, 1, 1, 1, 1]; S.pkt = { path: 'p1', t: 1 }; } },
+      { title: '请求和令牌一起转发给 MCP Server', text: `AgentCore 把 Authorization 头一并转发。MCP Server 再验一次签名，从 mcp_groups 得到角色 ${p.role}。`, nodes: ['authz', 'mcp'],
+        anim: async (sig, S) => { await travel('p10', 1, 700, sig, '转发 + Authorization 头', { dx: 120, dy: 24 }); S.role = p.role; render(S); },
+        apply: S => { S.role = p.role; S.pkt = { path: 'p10', t: 1 }; use(S, 'p10'); } },
+      { title: '读取这个角色的策略和数据库账号', text: `从 SSM 读取表、列策略，sql_guard 校验 SQL 里的每一张表和每一列；从 Secrets Manager 取 ${p.db} 的密码。`, nodes: ['mcp', 'ssm', 'sm'],
+        anim: async (sig, S) => { await travel('p11', 1, 800, sig, '读策略', { dx: 30, dy: 10 }); await travel('p11', -1, 500, sig); await travel('p12', 1, 700, sig, `取 ${p.db} 凭据`, { dx: 30, dy: 10 }); await travel('p12', -1, 500, sig); },
+        apply: S => { S.pkt = { path: 'p12', t: 0 }; use(S, 'p11', 'p12'); } },
+      { title: '用角色专属账号查询，MySQL GRANT 再把关一次', text: `以 ${p.db} 执行 SELECT，返回结果和实际执行的 SQL。这个身份整个库可见 ${s.t} 张表、${s.c} 列。`, nodes: ['mcp', 'db', 'client'],
+        anim: async (sig, S) => { await travel('p13', 1, 700, sig, `SELECT（${p.db}）`, { dx: 20, dy: 70 }); await travel('p13', -1, 500, sig); await travel('p14', 1, 1300, sig, `结果：${s.t} 张表可见`, { dx: 10, dy: 10 }); },
+        apply: S => { S.pkt = { path: 'p14', t: 1 }; use(S, 'p13', 'p14'); } },
+    ]);
+  }
+  const player = new Player({
+    init, render,
+    onGoto: hideLabel,
+    intro: { title: '点“播放”开始', text: '也可以用“下一步”逐步讲解，或点右侧编号直接跳到某一步。' },
+    titleEl: $('#jr-title'), textEl: $('#jr-text'),
+    playBtn: $('#jr-play'), prevBtn: $('#jr-prev'), nextBtn: $('#jr-next'), resetBtn: $('#jr-reset'), dotsEl: $('#jr-dots'),
+  });
+  player.setSteps(steps(who));
+  subs.push(k => player.setSteps(steps(k)));
+  return player;
+})();
+
+/* ------------------------------------------------------------------ SAML */
+const SAML = (() => {
+  const env = $('#env'), lane = env.parentElement;
+  const ACS = 'https://whaletv-mcp-<ACCOUNT_ID>.auth.us-east-1.amazoncognito.com/saml2/idpresponse';
+  const AUD = 'urn:amazon:cognito:sp:<USER_POOL_ID>';
+  const META = 'https://portal.sso.us-east-1.amazonaws.com/saml/metadata/<base64>';
+  const GROUPS = ['mcp-admin', 'mcp-sales-analyst', 'mcp-support'];
+  const DEFAULT = { meta: '等待登记', cert: '等待登记', acs: ACS, fed: '—', groups: '—', acsr: '等待登记', aud: '等待登记', map: '等待配置' };
+  const init = () => ({ slots: Object.fromEntries(Object.keys(DEFAULT).map(k => [k, { v: DEFAULT[k], set: k === 'acs', bad: false }])), chips: [], me: null, env: null, assignBad: false });
+  const setSlot = (S, k, v, bad = false) => { S.slots[k] = { v, set: true, bad }; };
+  function render(S) {
+    Object.entries(S.slots).forEach(([k, s]) => {
+      const el = $(`.slot[data-s="${k}"]`); if (!el) return;
+      el.querySelector('.vl').textContent = s.v; el.classList.toggle('set', s.set); el.classList.toggle('bad', s.bad);
+    });
+    const assign = $('.slot[data-s="assign"]');
+    assign.classList.toggle('set', S.chips.length > 0); assign.classList.toggle('bad', S.assignBad);
+    $('#saml-chips').innerHTML = S.chips.length ? S.chips.map(g => `<span class="chip${g === S.me ? ' me' : ''}">${g}</span>`).join('') : '<span class="note">等待分配</span>';
+    if (S.env) {
+      env.innerHTML = S.env.html; env.classList.toggle('bad', !!S.env.bad); env.style.opacity = 1;
+      env.style.transform = offset(S.env.dir, 1);
+    } else { env.style.opacity = 0; }
+  }
+  function offset(dir, e) {
+    const vertical = NARROW.matches;
+    const d = vertical ? 34 : Math.max(20, lane.clientWidth * .18);
+    const x = dir > 0 ? -d + 2 * d * e : d - 2 * d * e;
+    return vertical ? `translateY(${x}px)` : `translateX(${x}px)`;
+  }
+  async function send(S, html, dir, sig, bad = false) {
+    S.env = { html, dir, bad };
+    env.innerHTML = html; env.classList.toggle('bad', bad);
+    await tween(1000, e => { env.style.transform = offset(dir, e); env.style.opacity = String(Math.min(1, e * 4)); }, sig);
+  }
+  const hit = (...ks) => ks.forEach(k => { const el = $(`.slot[data-s="${k}"]`); if (el) retrigger(el, 'hit'); });
+  const A = '建立信任：部署时一次', B = '每次登录';
+  function steps(k) {
+    const p = P[k];
+    const base = [
+      { phase: A, title: 'Cognito 把自己的地址和标识交给 Identity Center', text: '在 Identity Center 创建客户托管的 SAML 2.0 应用，填入 Cognito 的 ACS 地址和 SAML audience。之后 Identity Center 只把断言发往这个地址，也只认这个标识。',
+        anim: async (sig, S) => { await send(S, `<b>Cognito 的 SP 信息</b>ACS <code>…/saml2/idpresponse</code><br>Audience <code>${AUD}</code>`, 1, sig); setSlot(S, 'acsr', ACS); setSlot(S, 'aud', AUD); render(S); hit('acsr', 'aud'); },
+        apply: S => { setSlot(S, 'acsr', ACS); setSlot(S, 'aud', AUD); S.env = { html: `<b>Cognito 的 SP 信息</b>ACS <code>…/saml2/idpresponse</code><br>Audience <code>${AUD}</code>`, dir: 1 }; } },
+      { phase: A, title: 'Identity Center 的元数据登记到 Cognito', text: 'CDK 把 Identity Center 的元数据 URL 配置成 Cognito 的 SAML 身份提供方 IdentityCenter。元数据里有 entityID、SSO 端点、X.509 签名证书和 NameID 格式。',
+        anim: async (sig, S) => { await send(S, '<b>IdP 元数据</b>entityID、SSO 端点<br>X.509 证书、NameID persistent', -1, sig); setSlot(S, 'meta', META); setSlot(S, 'cert', 'X.509 签名证书，NameID persistent'); render(S); hit('meta', 'cert'); },
+        apply: S => { setSlot(S, 'meta', META); setSlot(S, 'cert', 'X.509 签名证书，NameID persistent'); S.env = { html: '<b>IdP 元数据</b>entityID、SSO 端点<br>X.509 证书、NameID persistent', dir: -1 }; } },
+      { phase: A, title: '配置属性映射，把组分配到应用', text: 'Subject 映射到 ${user:subject}（persistent），email 映射到 ${user:email}。三个 mcp-* 组分配到这个应用，应用设置为需要分配：没分配的人拿不到断言。',
+        anim: async (sig, S) => { S.env = null; render(S); await wait(300, sig); setSlot(S, 'map', 'Subject ← ${user:subject}；email ← ${user:email}'); render(S); hit('map'); await wait(500, sig); for (const g of GROUPS) { S.chips.push(g); render(S); await wait(260, sig); } },
+        apply: S => { S.env = null; setSlot(S, 'map', 'Subject ← ${user:subject}；email ← ${user:email}'); S.chips = GROUPS.slice(); } },
+      { phase: B, title: 'Cognito 发出 SAML 请求，Identity Center 按 Issuer 找到应用', text: '请求里的 Issuer 就是 SAML audience，AssertionConsumerServiceURL 就是 ACS 地址。两项都必须和应用里登记的一致。',
+        anim: async (sig, S) => { await send(S, `<b>SAML AuthnRequest</b>Issuer <code>${AUD}</code><br>ACS <code>…/saml2/idpresponse</code>`, 1, sig); hit('aud', 'acsr'); },
+        apply: S => { S.env = { html: `<b>SAML AuthnRequest</b>Issuer <code>${AUD}</code><br>ACS <code>…/saml2/idpresponse</code>`, dir: 1 }; } },
+    ];
+    if (k === 'none') {
+      return base.concat([{ phase: B, title: 'jingamz 登录，但没有被分配到应用', text: 'jingamz 不在任何已分配的组里。Identity Center 不签发断言，登录到此结束，Cognito 拿不到这个人的任何信息，也就不会签发令牌。',
+        anim: async (sig, S) => { await wait(300, sig); S.assignBad = true; render(S); hit('assign'); await send(S, '<b>拒绝</b>用户未被分配到 whaletv-mcp-cognito', -1, sig, true); },
+        apply: S => { S.assignBad = true; S.env = { html: '<b>拒绝</b>用户未被分配到 whaletv-mcp-cognito', dir: -1, bad: true }; } }]);
+    }
+    return base.concat([
+      { phase: B, title: `${p.user} 登录，Identity Center 检查应用分配`, text: `${p.user} 在 ${p.group} 组，这个组已分配到应用，可以继续。`,
+        anim: async (sig, S) => { S.env = null; render(S); await wait(300, sig); S.me = p.group; render(S); hit('assign'); },
+        apply: S => { S.env = null; S.me = p.group; } },
+      { phase: B, title: 'Identity Center 签名断言，发回 ACS 地址', text: '断言里只有 NameID 和 email，没有组。Cognito 用元数据里的证书验签，并核对 audience、目标地址和有效期。',
+        anim: async (sig, S) => { await send(S, `<b>SAML 断言（已签名）</b>NameID <code>${p.user}</code><br>email <code>${p.email}</code>`, -1, sig); setSlot(S, 'cert', 'X.509 签名证书：验签通过'); render(S); hit('cert', 'acs'); },
+        apply: S => { setSlot(S, 'cert', 'X.509 签名证书：验签通过'); S.env = { html: `<b>SAML 断言（已签名）</b>NameID <code>${p.user}</code><br>email <code>${p.email}</code>`, dir: -1 }; } },
+      { phase: B, title: 'Cognito 建立联邦用户', text: `用户名的格式是“提供方名_NameID”，这里是 IdentityCenter_${p.user}。这个用户只有 email，没有组。`,
+        anim: async (sig, S) => { await wait(200, sig); setSlot(S, 'fed', `IdentityCenter_${p.user}`); render(S); hit('fed'); },
+        apply: S => setSlot(S, 'fed', `IdentityCenter_${p.user}`) },
+      { phase: B, title: 'Pre Token Lambda 补上组', text: `签发令牌前，Lambda 用 email 查 Identity Store，得到 ${p.group}，写进令牌的 mcp_groups。AgentCore 和 MCP Server 都读这个 claim。`,
+        anim: async (sig, S) => { await wait(400, sig); setSlot(S, 'groups', `["${p.group}"]`); render(S); hit('groups'); },
+        apply: S => setSlot(S, 'groups', `["${p.group}"]`) },
+    ]);
+  }
+  const player = new Player({
+    init, render,
+    intro: { phase: '', title: '点“播放”看双方如何建立信任、如何完成一次登录', text: '前三步是部署时的一次性配置，后面是每次登录都会发生的过程。切换身份会看到不同的结果。' },
+    titleEl: $('#saml-title'), textEl: $('#saml-text'), phEl: $('#saml-ph'),
+    playBtn: $('#saml-play'), prevBtn: $('#saml-prev'), nextBtn: $('#saml-next'), resetBtn: $('#saml-reset'), dotsEl: $('#saml-dots'),
+  });
+  player.setSteps(steps(who));
+  subs.push(k => player.setSteps(steps(k)));
+  return player;
+})();
+
+(function base64Demo() {
+  const ENC = 'MTExMTIyMjIzMzMzX2lucy03MjIzMTYwZDZkNjVhMWM0', DEC = '111122223333_ins-7223160d6d65a1c4';
+  const el = $('#b64'), btn = $('#b64-btn');
+  const note = document.createElement('span'); note.className = 'b64-note'; el.parentElement.appendChild(note);
+  let decoded = false, ac = null;
+  btn.addEventListener('click', async () => {
+    if (ac) ac.abort(); ac = new AbortController();
+    const [from, to] = decoded ? [DEC, ENC] : [ENC, DEC];
+    decoded = !decoded; btn.textContent = decoded ? '重新编码' : '解码';
+    note.textContent = '';
+    try {
+      await tween(1100, e => { const n = Math.round(to.length * e); el.textContent = to.slice(0, n) + from.slice(Math.round(from.length * e)); }, ac.signal);
+      el.textContent = to;
+      note.textContent = decoded ? '账户 ID 111122223333，下划线后是 ins- 加上应用 ID（去掉 apl- 前缀）' : '';
+    } catch (e) { swallow(e); }
+  });
+})();
+
+/* ------------------------------------------------------------------ Kiro activation */
+const KIRO = (() => {
+  const st = $('#kiro-st'), sub = $('#kiro-sub'), clock = $('#kiro-clock');
+  const http = $$('#http pre');
+  const ph = $$('#phases li');
+  function setPhase(i) { ph.forEach((li, j) => { li.classList.toggle('on', j === i); li.classList.toggle('done', j < i); }); }
+  function status(txt, cls, s) { st.textContent = txt; st.className = 'st' + (cls ? ' ' + cls : ''); sub.textContent = s; }
+  function finalState(k) {
+    setPhase(3); http.forEach(h => h.classList.add('show')); clock.textContent = '已同步';
+    if (k === 'none') status('登录被拒', 'bad', 'Identity Center：用户未被分配到应用');
+    else status('已连接', 'ok', '4 个工具：whoami、list_tables、describe_table、run_query');
+  }
+  let ac = null, played = false;
+  async function play() {
+    if (ac) ac.abort(); ac = new AbortController(); const sig = ac.signal; played = true;
+    if (REDUCED) { finalState(who); return; }
+    try {
+      http.forEach(h => h.classList.remove('show'));
+      setPhase(0); clock.textContent = '注册表已同步'; status('未启用', '', '来自组织 MCP 注册表'); await wait(2200, sig);
+      setPhase(1); status('启动中', '', 'type: registry，地址来自注册表，用户不能修改'); await wait(2000, sig);
+      setPhase(2); status('需要登录', 'warn', '收到 401，正在顺着响应头发现授权服务器');
+      for (const h of http) { await wait(900, sig); h.classList.add('show'); }
+      await wait(900, sig);
+      status('浏览器登录中', 'warn', `已打开 Identity Center 登录页，等待 localhost:7778 回调（${P[who].user}）`); await wait(2200, sig);
+      setPhase(3);
+      if (who === 'none') status('登录被拒', 'bad', 'Identity Center：用户未被分配到应用');
+      else status('已连接', 'ok', '4 个工具：whoami、list_tables、describe_table、run_query');
+    } catch (e) { swallow(e); }
+  }
+  $('#kiro-replay').addEventListener('click', play);
+  subs.push(k => { if (played) { if (ac) ac.abort(); finalState(k); } });
+  setPhase(0);
+  return { play };
+})();
+
+/* ------------------------------------------------------------------ AgentCore five checks */
+const G5 = (() => {
+  $('#g5').innerHTML = checksHTML();
+  const FAIL = { ok: -1, forged: 0, expired: 1, client: 2, scope: 3, group: 4 };
+  const WHY = ['签名对不上 Cognito 的公钥', 'issuer 不是本用户池，或令牌已过期', 'client_id 不在允许列表里', '令牌缺少 whaletv-mcp/query', 'mcp_groups 里没有任何 mcp-* 组（实测用户 dave）'];
+  const v = $('#g5-v');
+  let sc = 'ok', ac = null;
+  async function run() {
+    if (ac) ac.abort(); ac = new AbortController(); const sig = ac.signal;
+    const lis = $$('#g5 li'); lis.forEach(li => (li.className = ''));
+    v.className = 'verdict'; v.innerHTML = '<strong>校验中</strong><span>AgentCore JWT Authorizer</span>';
+    const f = FAIL[sc];
+    try {
+      for (let j = 0; j < 5; j++) {
+        await wait(380, sig);
+        if (j === f) { lis[j].className = 'no'; for (let r = j + 1; r < 5; r++) lis[r].className = 'skip'; v.className = 'verdict no'; v.innerHTML = `<strong>401 Authorization denied</strong><span>${WHY[j]}。请求没有到达 MCP Server。</span>`; return; }
+        lis[j].className = 'ok';
+      }
+      await wait(250, sig);
+      v.className = 'verdict ok'; v.innerHTML = '<strong>通过</strong><span>请求连同 Authorization 头转发给 MCP Server</span>';
+    } catch (e) { swallow(e); }
+  }
+  $$('#scen button').forEach(b => b.addEventListener('click', () => {
+    sc = b.dataset.sc; $$('#scen button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); run();
+  }));
+  return { run };
+})();
+
+/* ------------------------------------------------------------------ database */
+const ROWS = { customers: '2,000 行', addresses: '3,417 行', orders: '15,000 行', order_items: '25,117 行', payments: '14,411 行', shipments: '12,376 行', reviews: '9,691 行', products: '500 行', categories: '33 行', suppliers: '40 行', product_suppliers: '623 行', employees: '60 行' };
+const TNAME = { customers: '客户', addresses: '收货地址', orders: '订单', order_items: '订单明细', payments: '支付', shipments: '物流', reviews: '评价', products: '商品', categories: '分类', suppliers: '供应商', product_suppliers: '供应关系', employees: '员工' };
+const SENS = { customers: ['full_name', 'email', 'phone', 'birth_date'], addresses: ['recipient', 'phone', 'street'], products: ['cost_price'], product_suppliers: ['purchase_price'], payments: ['transaction_ref'], suppliers: ['contact_phone'], employees: ['email', 'salary'] };
+const ORDER_T = ['customers', 'addresses', 'orders', 'order_items', 'payments', 'shipments', 'reviews', 'products', 'categories', 'suppliers', 'product_suppliers', 'employees'];
+(function buildMatrix() {
+  let h = '';
+  ORDER_T.forEach(t => {
+    h += `<div class="tn" data-t="${t}">${t}<small>${TNAME[t]}，${ROWS[t]}</small></div><div class="cols" data-t="${t}">` +
+      ALL[t].map((c, i) => `<span class="col${(SENS[t] || []).includes(c) ? ' sens' : ''}" data-c="${c}" style="--d:${i * 22}ms">${c}</span>`).join('') + '</div>';
+  });
+  $('#mx').innerHTML = h;
+})();
+function renderMatrix(k) {
+  const rp = rolePol(k);
+  ORDER_T.forEach(t => {
+    const vis = rp && rp.tables[t] ? new Set(rp.tables[t]) : null;
+    const tn = $(`#mx .tn[data-t="${t}"]`), cols = $(`#mx .cols[data-t="${t}"]`);
+    tn.classList.toggle('gone', !vis); cols.classList.toggle('gone', !vis);
+    let g = cols.querySelector('.gone-l');
+    if (!vis && !g) { g = document.createElement('span'); g.className = 'gone-l'; g.textContent = '整张表不可见'; cols.appendChild(g); }
+    if (vis && g) g.remove();
+    $$('.col', cols).forEach(el => el.classList.toggle('off', !vis || !vis.has(el.dataset.c)));
+  });
+  const s = stats(k);
+  $('#mx-sum').innerHTML = k === 'none' ? 'jingamz 连不上 MCP，所有表都不可见' : `${P[k].label}：可见 <b>${s.t}</b> / ${TOTAL_TABLES} 张表，<b>${s.c}</b> / ${TOTAL_COLS} 列`;
+}
+subs.push(renderMatrix);
+function renderChain(k) {
+  const p = P[k];
+  const vals = { user: p.user, group: p.group || '（无）', claim: p.group ? `["${p.group}"]` : '[]', role: p.role || '无', secret: p.secret || '—', db: p.db || 'AgentCore 已拒绝' };
+  $$('#mapchain span').forEach((sp, i) => { sp.textContent = vals[sp.dataset.m]; sp.style.animationDelay = `${i * 70}ms`; retrigger(sp, 'swap'); });
+}
+subs.push(renderChain);
+
+/* ------------------------------------------------------------------ defense */
+(function defense() {
+  const pkt = $('#dpkt'), X = $('#dx'), g1 = $('#dg1'), g2 = $('#dg2'), res = $('#dres');
+  const setX = x => pkt.setAttribute('transform', `translate(${x},90)`);
+  const MSG1 = "Column 'cost_price' is not accessible or is ambiguous. It is not a visible column of any table for this role.";
+  const MSG2 = "MySQL denied access (error 1143): SELECT command denied to user 'mcp_sales_analyst'@'10.60.8.16' for column 'cost_price' in table 'products'";
+  let ac = null;
+  const move = (a, b, ms, sig) => tween(ms, e => setX(a + (b - a) * e), sig);
+  function cross(x) { X.setAttribute('transform', `translate(${x},90)`); X.setAttribute('opacity', 1); }
+  async function run() {
+    if (ac) ac.abort(); ac = new AbortController(); const sig = ac.signal;
+    const q = $('input[name="dq"]:checked').value, loose = $('#dloose').checked;
+    [g1, g2].forEach(g => g.setAttribute('class', 'dgate'));
+    X.setAttribute('opacity', 0); pkt.setAttribute('opacity', 1); setX(132);
+    res.innerHTML = '<p class="note">执行中…</p>';
+    try {
+      await move(132, 316, 800, sig);
+      if (q === 'cost' && !loose) {
+        g1.setAttribute('class', 'dgate bad'); cross(306); await move(316, 270, 300, sig);
+        res.innerHTML = `<div class="msg no">access_denied<br>${MSG1}</div><div class="audit-line">审计：{"decision":"deny","layer":"policy","role":"sales_analyst"}</div><p class="note" style="margin-top:8px">防线一拦下：策略里 sales_analyst 看不到 cost_price。查询没有发到数据库。</p>`;
+        return;
+      }
+      g1.setAttribute('class', q === 'cost' ? 'dgate loose' : 'dgate ok');
+      await move(316, 556, 900, sig);
+      if (q === 'cost') {
+        g2.setAttribute('class', 'dgate bad'); cross(546); await move(556, 510, 300, sig);
+        res.innerHTML = `<div class="msg no">database_error<br>${MSG2}</div><div class="audit-line">审计：{"decision":"deny","layer":"mysql","role":"sales_analyst"}</div><p class="note" style="margin-top:8px">应用层策略被放宽，防线一放行了；数据库账号 mcp_sales_analyst 没有这一列的 GRANT，防线二拦下。这是实测结果。</p>`;
+        return;
+      }
+      g2.setAttribute('class', 'dgate ok');
+      await move(556, 760, 800, sig);
+      res.innerHTML = '<div class="msg ok">ok，3 行<table>' + PRODUCTS.map(r => `<tr><td>${r.name}</td><td>¥${r.price}</td></tr>`).join('') + '</table></div><div class="audit-line">审计：{"decision":"allow","role":"sales_analyst","tables":["products"],"row_count":3}</div>';
+    } catch (e) { swallow(e); }
+  }
+  $('#drun').addEventListener('click', run);
+})();
+
+/* ------------------------------------------------------------------ autoplay on view */
+const seen = new WeakSet();
+const AUTOS = new Map([
+  [$('#lay'), () => LAY.play()],
+  [$('#jr'), () => { if (!JR.started) JR.play(); }],
+  [$('#sp'), () => { if (!SAML.started) SAML.play(); }],
+  [$('#phases'), () => KIRO.play()],
+  [$('#g5'), () => G5.run()],
+]);
+if (!REDUCED && 'IntersectionObserver' in window) {
+  const io = new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting && !seen.has(e.target)) { seen.add(e.target); io.unobserve(e.target); AUTOS.get(e.target)(); }
+  }), { threshold: .5 });
+  AUTOS.forEach((_, el) => io.observe(el));
+} else {
+  KIRO.play(); G5.run();
+}
+
+/* ------------------------------------------------------------------ route nav + keyboard */
+const secs = $$('[data-sec]');
+const links = $$('.route a');
+const nio = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return;
+  const id = e.target.id;
+  links.forEach(a => { const on = a.getAttribute('href') === '#' + id; a.classList.toggle('on', on); if (on) { a.setAttribute('aria-current', 'true'); a.scrollIntoView({ block: 'nearest', inline: 'center' }); } else a.removeAttribute('aria-current'); });
+}), { rootMargin: '-35% 0px -60% 0px' });
+secs.forEach(s => nio.observe(s));
+document.addEventListener('keydown', e => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  const map = { 1: 'admin', 2: 'sales', 3: 'support', 4: 'none' };
+  if (map[e.key]) { setWho(map[e.key]); return; }
+  if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  const y = window.scrollY + 100;
+  let cur = 0; secs.forEach((s, i) => { if (s.offsetTop <= y) cur = i; });
+  const nxt = e.key === 'ArrowRight' ? Math.min(secs.length - 1, cur + 1) : Math.max(0, cur - 1);
+  secs[nxt].scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth' });
+  e.preventDefault();
+});
+
+/* ------------------------------------------------------------------ start */
+setWho('admin', { auto: true });
+startHeroAuto();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+{
+  "seed": 42,
+  "load_order": [
+    "categories",
+    "suppliers",
+    "products",
+    "product_suppliers",
+    "customers",
+    "addresses",
+    "employees",
+    "orders",
+    "order_items",
+    "payments",
+    "shipments",
+    "reviews"
+  ],
+  "row_counts": {
+    "categories": 33,
+    "suppliers": 40,
+    "products": 500,
+    "product_suppliers": 623,
+    "customers": 2000,
+    "addresses": 3417,
+    "employees": 60,
+    "orders": 15000,
+    "order_items": 25117,
+    "payments": 14411,
+    "shipments": 12376,
+    "reviews": 9691
+  }
+}
